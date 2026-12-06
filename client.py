@@ -29,7 +29,7 @@ def parse_address(address: str) -> tuple[str, int]:
             f"Адрес должен быть в формате «хост:порт», получено: {address}"
         )
 
-    host, port_text = address.rsplit(":", 1)
+    host, port_text = address.split(":")
     if not host:
         raise ProtocolError(f"Не указан хост в адресе: {address}")
     if not port_text:
