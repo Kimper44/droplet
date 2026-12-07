@@ -115,7 +115,7 @@ def test_main_ok(tmp_path, capsys):
     assert "file.txt" in capsys.readouterr().out
 
 
-def test_main_bad_address(tmp_path, capsys):
+def test_main_bad_port(tmp_path, capsys):
     file = tmp_path / "file.txt"
     file.write_bytes(b"test")
     code = client.main([str(file), "--to", "198.51.100.50:abc"])
@@ -123,7 +123,7 @@ def test_main_bad_address(tmp_path, capsys):
     assert "Ошибка" in capsys.readouterr().err
 
 
-def test_main_bad_port(tmp_path, capsys):
+def test_main_missing_file(tmp_path, capsys):
     file = tmp_path / "none.txt"
     code = client.main([str(file), "--to", "198.51.100.50:8000"])
     assert code == 1
