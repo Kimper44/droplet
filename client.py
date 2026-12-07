@@ -76,7 +76,7 @@ def file_sha256(path: str | Path) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Разбирает аргументы командной строки
+    """Разбирает аргументы командной строки.
 
     Args:
         argv: Список аргументов без имени программы. Если ``None``,
@@ -84,7 +84,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     Returns:
         Объект с полями ``files`` (список путей)
-            и ``to`` (адрес получателя в формате «хост:порт»).
+        и ``to`` (адрес получателя в формате «хост:порт»).
+
+    Raises:
+        SystemExit: Если аргументы указаны неверно — код 2, или если запрошена справка
+            ``-h`` — код 0. Перед выходом argparse сам печатает
+            сообщение в консоль.
     """
     parser = argparse.ArgumentParser(
         description="Отправка файлов на устройство Droplet в локальной сети"
