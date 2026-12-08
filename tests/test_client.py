@@ -9,9 +9,18 @@ import client
 from errors import ProtocolError, FileReadError
 
 
-def test_parse_address_ok():
-    result = client.parse_address("198.51.100.25:8000")
-    assert result == ("198.51.100.25", 8000)
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("198.51.100.25:8000", ("198.51.100.25", 8000)),
+        ("0.0.0.1:8000", ("0.0.0.1", 8000)),
+        ("255.255.255.254:8000", ("255.255.255.254", 8000)),
+        ("198.51.100.25:1", ("198.51.100.25", 1)),
+        ("198.51.100.25:65535", ("198.51.100.25", 65535)),
+    ]
+)
+def test_parse_address_ok(address, expected):
+    assert client.parse_address(address) == expected
 
 
 def test_parse_address_no_colon():
@@ -24,24 +33,31 @@ def test_parse_address_extra_colon():
         client.parse_address("198.51.100.25:8000:8000")
 
 
-def test_parse_address_empty_host():
+@pytest.mark.parametrize(
+    "address",
+    [
+        ":8000", "198.51.100.256:8000", "198.51.100.-1:8000",
+        "198.51.100:8000", "198.51.100.x:8000", "198.51..25:8000",
+        "198.51.100.025:8000", "198.51.100.25/24:8000", "localhost:8000"
+    ]
+)
+def test_parse_address_invalid_host(address):
     with pytest.raises(ProtocolError):
-        client.parse_address(":8000")
+        client.parse_address(address)
 
 
-def test_parse_address_empty_port():
+@pytest.mark.parametrize(
+    "address",
+    [
+        "198.51.100.25:", "198.51.100.25:abc", "198.51.100.25:0",
+        "198.51.100.25:80000", "198.51.100.25: 8000", "198.51.100.25:+80",
+        "198.51.100.25:8_000", "198.51.100.25:²",
+        "198.51.100.25:" + "9" * 5000
+    ]
+)
+def test_parse_address_invalid_port(address):
     with pytest.raises(ProtocolError):
-        client.parse_address("198.51.100.25:")
-
-
-def test_parse_address_port_not_number():
-    with pytest.raises(ProtocolError):
-        client.parse_address("198.51.100.25:abc")
-
-
-def test_parse_address_port_out_of_range():
-    with pytest.raises(ProtocolError):
-        client.parse_address("198.51.100.25:80000")
+        client.parse_address(address)
 
 
 def test_file_sha256_ok(tmp_path):
@@ -115,15 +131,19 @@ def test_main_ok(tmp_path, capsys):
     assert "file.txt" in capsys.readouterr().out
 
 
-def test_main_bad_address(tmp_path, capsys):
+@pytest.mark.parametrize(
+    "address",
+    ["198.51.100.x:8000", "198.51.100.50:abc"]
+)
+def test_main_invalid_address(address, tmp_path, capsys):
     file = tmp_path / "file.txt"
     file.write_bytes(b"test")
-    code = client.main([str(file), "--to", "198.51.100.50:abc"])
+    code = client.main([str(file), "--to", address])
     assert code == 1
     assert "Ошибка" in capsys.readouterr().err
 
 
-def test_main_bad_port(tmp_path, capsys):
+def test_main_missing_file(tmp_path, capsys):
     file = tmp_path / "none.txt"
     code = client.main([str(file), "--to", "198.51.100.50:8000"])
     assert code == 1

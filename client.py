@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import ipaddress
 import sys
 from pathlib import Path
 
@@ -11,33 +12,48 @@ CHUNK_SIZE = 64 * 1024
 
 
 def parse_address(address: str) -> tuple[str, int]:
-    """Разбирает адрес получателя вида «хост:порт».
+    """Разбирает адрес получателя вида «IPv4-адрес:порт».
+
+    Пробелы в начале и в конце адреса игнорируются.
 
     Args:
-        address: Адрес в формате ``"198.51.100.15:8000"``.
+        address: Адрес в формате «IPv4-адрес:порт»,
+            например ``"198.51.100.15:8000"``.
 
     Returns:
-        Кортеж из хоста и номера порта.
+        Кортеж ``(хост, порт)``, где хост — IPv4-адрес в виде строки,
+        а порт — целое число.
 
     Raises:
-        ProtocolError: Если формат адреса неверный или порт
-            вне диапазона 1-65535.
+        ProtocolError: Если в адресе нет ровно одного двоеточия,
+            не указан хост, хост не является корректным IPv4-адресом,
+            не указан порт либо порт не является числом от 1 до 65535.
     """
     address = address.strip()
     if address.count(":") != 1:
         raise ProtocolError(
-            f"Адрес должен быть в формате «хост:порт», получено: {address}"
+            f"Адрес должен быть в формате «IPv4-адрес:порт», "
+            f"получено: {address}"
         )
 
     host, port_text = address.split(":")
     if not host:
         raise ProtocolError(f"Не указан хост в адресе: {address}")
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError as err:
+        raise ProtocolError(
+            f"Некорректный формат IPv4-адреса — {err}"
+        ) from err
     if not port_text:
         raise ProtocolError(f"Не указан порт в адресе: {address}")
-    try:
-        port = int(port_text)
-    except ValueError as err:
-        raise ProtocolError(f"Порт должен быть числом: {port_text}") from err
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise ProtocolError(f"Некорректный формат порта: {port_text}")
+    if len(port_text) > 5:
+        raise ProtocolError(
+            f"Порт не может быть длиннее 5 цифр: {port_text}"
+        )
+    port = int(port_text)
     if not 1 <= port <= 65535:
         raise ProtocolError(f"Порт вне диапазона 1-65535: {port}")
 
@@ -76,7 +92,7 @@ def file_sha256(path: str | Path) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Разбирает аргументы командной строки
+    """Разбирает аргументы командной строки.
 
     Args:
         argv: Список аргументов без имени программы. Если ``None``,
@@ -84,16 +100,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     Returns:
         Объект с полями ``files`` (список путей)
-            и ``to`` (адрес получателя в формате «хост:порт»).
+        и ``to`` (адрес получателя в формате «IPv4-адрес:порт»).
+
+    Raises:
+        SystemExit: Если аргументы указаны неверно — код 2, или если запрошена
+            справка ``-h`` — код 0. Перед выходом argparse сам печатает
+            сообщение в консоль.
     """
     parser = argparse.ArgumentParser(
         description="Отправка файлов на устройство Droplet в локальной сети"
     )
     parser.add_argument(
-        "files", nargs="+", type=Path, help="путь к файлам для отправки"
+        "files", nargs="+", type=Path,
+        help="путь к файлам для отправки"
     )
     parser.add_argument(
-        "--to", required=True, help="адрес получателя в формате «хост:порт»"
+        "--to", required=True,
+        help="адрес получателя в формате «IPv4-адрес:порт»"
     )
     return parser.parse_args(argv)
 
