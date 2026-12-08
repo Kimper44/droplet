@@ -9,9 +9,18 @@ import client
 from errors import ProtocolError, FileReadError
 
 
-def test_parse_address_ok():
-    result = client.parse_address("198.51.100.25:8000")
-    assert result == ("198.51.100.25", 8000)
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("198.51.100.25:8000", ("198.51.100.25", 8000)),
+        ("0.0.0.1:8000", ("0.0.0.1", 8000)),
+        ("255.255.255.254:8000", ("255.255.255.254", 8000)),
+        ("198.51.100.25:1", ("198.51.100.25", 1)),
+        ("198.51.100.25:65535", ("198.51.100.25", 65535)),
+    ]
+)
+def test_parse_address_ok(address, expected):
+    assert client.parse_address(address) == expected
 
 
 def test_parse_address_no_colon():
@@ -39,7 +48,11 @@ def test_parse_address_invalid_host(address):
 
 @pytest.mark.parametrize(
     "address",
-    ["198.51.100.25:", "198.51.100.25:abc", "198.51.100.25:80000"]
+    [
+        "198.51.100.25:", "198.51.100.25:abc", "198.51.100.25:0",
+        "198.51.100.25:80000", "198.51.100.25: 8000", "198.51.100.25:+80",
+        "198.51.100.25:8_000", "198.51.100.25:" + "9" * 5000
+    ]
 )
 def test_parse_address_invalid_port(address):
     with pytest.raises(ProtocolError):

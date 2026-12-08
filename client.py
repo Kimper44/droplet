@@ -47,10 +47,13 @@ def parse_address(address: str) -> tuple[str, int]:
         ) from err
     if not port_text:
         raise ProtocolError(f"Не указан порт в адресе: {address}")
-    try:
-        port = int(port_text)
-    except ValueError as err:
-        raise ProtocolError(f"Порт должен быть числом: {port_text}") from err
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise ProtocolError(f"Некорректный формат порта: {port_text}")
+    if len(port_text) > 5:
+        raise ProtocolError(
+            f"Порт не может быть длиннее 5 цифр: {port_text}"
+        )
+    port = int(port_text)
     if not 1 <= port <= 65535:
         raise ProtocolError(f"Порт вне диапазона 1-65535: {port}")
 
