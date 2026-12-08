@@ -39,7 +39,11 @@ def test_parse_address_invalid_host(address):
 
 @pytest.mark.parametrize(
     "address",
-    ["198.51.100.25:", "198.51.100.25:abc", "198.51.100.25:80000"]
+    [
+        "198.51.100.25:", "198.51.100.25:abc", "198.51.100.25:0",
+        "198.51.100.25:80000", "198.51.100.25: 8000", "198.51.100.25:+80",
+        "198.51.100.25:8_000", "198.51.100.25:" + "9" * 5000
+    ]
 )
 def test_parse_address_invalid_port(address):
     with pytest.raises(ProtocolError):
