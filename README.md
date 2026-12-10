@@ -75,3 +75,77 @@ droplet/
 - Симаков Кирилл С. — Серверная часть
 
 Учебный проект по предмету «АИП», МИЭМ НИУ ВШЭ, 2026.
+
+### Как принять первый файл
+
+Понадобятся Python 3.15 и два терминала. Следующий пример использует сервер
+и библиотеку Requests. На одном компьютере оба терминала откройте в корне
+Droplet. Для двух компьютеров запустите первый терминал у получателя,
+второй — у отправителя, оба устройства должны быть в одной локальной сети.
+
+**Подготовка.** В Linux или macOS создайте окружение и установите зависимости:
+
+```sh
+python3.15 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+В Windows PowerShell команды для создания и активации — `py -3.15 -m venv .venv`
+и `./.venv/Scripts/Activate.ps1`. Команда установки пакетов та же.
+
+**Терминал получателя.** Запустите сервер. Можно выбрать другую папку
+для полученных файлов и другой порт:
+
+```sh
+python server.py --folder received --port 8000
+```
+
+**Терминал отправителя.** Активируйте здесь то же окружение, запустите
+`python` и вставьте блок целиком в обычную консоль Python. Для опыта выбран
+файл `README.md`. При отправке на другой компьютер укажите в `base` адрес
+получателя в локальной сети и его порт.
+
+```python
+from pathlib import Path
+import requests
+from client import file_sha256
+
+path = Path("README.md")
+base = "http://127.0.0.1:8000"
+offer = {"filename": path.name, "size": path.stat().st_size, "sha256": file_sha256(path)}
+response = requests.post(base + "/transfers", json=offer, timeout=10)
+response.raise_for_status()
+card_url = base + response.headers["Location"]
+print(response.json()["status"])
+```
+
+Вы увидите `pending`. В **терминале получателя** появятся имя и размер файла.
+Введите `да` и нажмите Enter. В терминале отправителя выполните:
+
+```python
+state = requests.get(card_url, timeout=10).json()["status"]
+print(state)
+```
+
+Когда появится `accepted`, выполните следующий блок. После строки с
+`requests.put` в интерактивной консоли нужна пустая строка для завершения
+блока `with`.
+
+```python
+headers = {"Content-Type": "application/octet-stream"}
+with path.open("rb") as stream:
+    result = requests.put(card_url + "/content", data=stream, headers=headers, timeout=60)
+
+result.raise_for_status()
+print(result.json()["status"], result.json()["id"])
+```
+
+При успехе вы увидите `completed` и номер заявки. На компьютере получателя
+откройте `received/<номер заявки>/README.md`. Для проверки отказа создайте
+новую заявку и введите `нет`. Её статус станет `declined`. Сервер завершает
+работу по Ctrl+C. Все тесты запускаются командой `pytest` из корня проекта.
+
+![Сеанс приёма файла в терминале получателя](docs/receive-demo.png)
+
+[Справка по HTTP и классам сервера](docs/server.rst) · [Версия HTML](docs/server.html) · [Построчный разбор сервера и тестов](docs/server-lines.md)
