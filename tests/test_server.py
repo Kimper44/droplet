@@ -1,11 +1,15 @@
 """Проверки обмена заявками между отправителем и получателем."""
 
 from hashlib import sha256
+from io import BytesIO
+from queue import Queue
 
 import pytest
+import requests
 
+from client import file_sha256, parse_address
 from errors import ProtocolError
-from server import Receiver, create_app
+from server import Receiver, confirm_offers, create_app
 
 
 @pytest.fixture
@@ -242,3 +246,80 @@ def test_overlapping_upload(delivery, monkeypatch):
 
     monkeypatch.setattr(server, "save_checked", while_receiving)
     assert upload(client, number, b"x").status_code == 200
+
+
+def test_client_file_and_local_confirmation(tmp_path):
+    source = tmp_path / "билет.txt"
+    source.write_text("Билет на поезд\n", encoding="utf-8")
+    receiver = Receiver(tmp_path / "копии")
+    inbox = Queue()
+    http = create_app(receiver, inbox).test_client()
+    host, port = parse_address("127.0.0.1:8000")
+    base = f"http://{host}:{port}"
+    offer = {
+        "filename": source.name,
+        "size": source.stat().st_size,
+        "sha256": file_sha256(source),
+    }
+    response = http.post("/transfers", json=offer, base_url=base)
+    assert response.status_code == 201
+    location = response.headers["Location"]
+    card = inbox.get_nowait()
+    assert receiver.pending() == [card]
+    assert http.get(location).get_json()["id"] == card.id
+    receiver.decide(card.id, accept=True)
+    assert http.get(location).get_json()["status"] == "accepted"
+
+    with source.open("rb") as stream:
+        url = base + location + "/content"
+        prepared = requests.Request("PUT", url, data=stream).prepare()
+        result = http.open(
+            prepared.path_url, method="PUT", headers=dict(prepared.headers),
+            input_stream=prepared.body,
+        )
+    assert result.status_code == 200
+    assert http.get(location).get_json()["status"] == "completed"
+    saved = receiver.folder / card.id / source.name
+    assert saved.read_bytes() == source.read_bytes()
+
+
+def test_console_after_interface_decision(offer, monkeypatch):
+    receiver = Receiver()
+    first = receiver.offer(offer)
+    second = receiver.offer(offer)
+    inbox = Queue()
+    for item in (first, second, None):
+        inbox.put(item)
+
+    def answer(prompt):
+        if receiver.get(first.id).status == "pending":
+            receiver.decide(first.id, accept=False)
+        return " ДА "
+
+    monkeypatch.setattr("builtins.input", answer)
+    confirm_offers(receiver, inbox)
+    assert receiver.get(first.id).status == "declined"
+    assert receiver.get(second.id).status == "accepted"
+
+
+def test_interrupted_upload_can_be_retried(delivery):
+    receiver, http = delivery
+    number = propose(http, b"abc")
+    receiver.decide(number, accept=True)
+    response = http.put(
+        f"/transfers/{number}/content",
+        content_type="application/octet-stream",
+        environ_overrides={"wsgi.input": BytesIO(b"a"), "CONTENT_LENGTH": "3"},
+    )
+    assert response.status_code == 400
+    assert list(receiver.folder.iterdir()) == []
+    assert receiver.get(number).status == "accepted"
+    assert upload(http, number, b"abc").status_code == 200
+
+
+def test_text_is_not_a_decision(offer):
+    receiver = Receiver()
+    card = receiver.offer(offer)
+    with pytest.raises(ProtocolError):
+        receiver.decide(card.id, accept="нет")
+    assert receiver.pending() == [card]

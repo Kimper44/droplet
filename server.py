@@ -176,8 +176,11 @@ class Receiver:
             Карточка после принятия решения.
 
         Raises:
-            ProtocolError: Если номер неизвестен или решение уже принято.
+            ProtocolError: Если номер неизвестен, решение уже принято
+                или accept имеет тип, отличный от bool.
         """
+        if not isinstance(accept, bool):
+            raise ProtocolError("Передайте решение как True или False.")
         with self._lock:
             transfer = self._transfers.get(transfer_id)
             if transfer is None:
@@ -322,7 +325,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.put("/transfers/<transfer_id>/content")
     def upload(transfer_id: str):
-        """Принять файл из тела запроса.
+        """Принять байты файла, в том числе без заголовка Content-Type.
 
         Args:
             transfer_id: Номер согласованной заявки.
@@ -337,7 +340,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
             ProtocolError: Если размер или сумма не совпали.
             InternalServerError: Если не удалось сохранить файл.
         """
-        if request.mimetype != "application/octet-stream":
+        if request.mimetype not in ("", "application/octet-stream"):
             raise UnsupportedMediaType("Ожидается application/octet-stream.")
         try:
             card = receiver.receive(transfer_id, request.stream)
@@ -378,20 +381,25 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 def confirm_offers(receiver: Receiver, inbox: Queue) -> None:
     """По очереди запросить решения в терминале получателя.
 
-    Закрытый ввод означает отказ. Цикл работает до остановки сервера.
+    Закрытый ввод означает отказ.
 
     Args:
         receiver: Получатель запущенного сервера.
-        inbox: Очередь новых карточек.
+        inbox: Очередь новых карточек. Значение None завершает цикл.
     """
     while True:
         card = inbox.get()
+        if card is None:
+            return
         print(f"Файл {card.filename}, размер {card.size} байт.")
         try:
             answer = input("Принять? [да/нет] ").strip().lower()
         except EOFError:
             answer = "нет"
-        receiver.decide(card.id, accept=(answer == "да"))
+        try:
+            receiver.decide(card.id, accept=(answer == "да"))
+        except ProtocolError as error:
+            print(error)
 
 
 def main() -> None:
