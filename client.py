@@ -60,30 +60,30 @@ def parse_address(address: str) -> tuple[str, int]:
     address = address.strip()
     if address.count(":") != 1:
         raise ProtocolError(
-            f"Адрес должен быть в формате «IPv4-адрес:порт», "
+            f"адрес должен быть в формате «IPv4-адрес:порт», "
             f"получено: {address}"
         )
 
     host, port_text = address.split(":")
     if not host:
-        raise ProtocolError(f"Не указан хост в адресе: {address}")
+        raise ProtocolError(f"не указан хост в адресе: {address}")
     try:
         ipaddress.IPv4Address(host)
     except ValueError as err:
         raise ProtocolError(
-            f"Некорректный формат IPv4-адреса — {err}"
+            f"некорректный формат IPv4-адреса — {err}"
         ) from err
     if not port_text:
-        raise ProtocolError(f"Не указан порт в адресе: {address}")
+        raise ProtocolError(f"не указан порт в адресе: {address}")
     if not (port_text.isascii() and port_text.isdigit()):
-        raise ProtocolError(f"Некорректный формат порта: {port_text}")
+        raise ProtocolError(f"некорректный формат порта: {port_text}")
     if len(port_text) > 5:
         raise ProtocolError(
-            f"Порт не может быть длиннее 5 цифр: {port_text}"
+            f"порт не может быть длиннее 5 цифр: {port_text}"
         )
     port = int(port_text)
     if not 1 <= port <= 65535:
-        raise ProtocolError(f"Порт вне диапазона 1-65535: {port}")
+        raise ProtocolError(f"порт вне диапазона 1-65535: {port}")
 
     return host, port
 
@@ -106,7 +106,7 @@ def file_sha256(path: str | Path) -> str:
     """
     path = Path(path)
     if not path.is_file():
-        raise FileReadError(f"Файл не найден: {path}")
+        raise FileReadError(f"файл не найден: {path}")
 
     hasher = hashlib.sha256()
     try:
@@ -114,7 +114,7 @@ def file_sha256(path: str | Path) -> str:
             while chunk := f.read(CHUNK_SIZE):
                 hasher.update(chunk)
     except OSError as err:
-        raise FileReadError(f"Не удалось прочитать файл: {path}") from err
+        raise FileReadError(f"не удалось прочитать файл: {path}") from err
 
     return hasher.hexdigest()
 
