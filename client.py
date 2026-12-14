@@ -6,11 +6,13 @@ import ipaddress
 import sys
 from http import HTTPStatus
 from pathlib import Path
+from urllib.parse import urljoin
 
 import requests
 
 from errors import (
     ChecksumMismatchError,
+    ConnectionLostError,
     DropletError,
     FileReadError,
     InsufficientStorageError,
@@ -20,6 +22,7 @@ from errors import (
 )
 
 CHUNK_SIZE = 64 * 1024
+TIMEOUT = (5, 30)
 ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
     HTTPStatus.NOT_FOUND: (
         TransferNotFoundError,
@@ -195,6 +198,55 @@ def check_response(response: requests.Response) -> None:
         error_class, text = ERRORS_BY_STATUS[response.status_code]
         raise error_class(text)
     raise ServerError(error_text(response))
+
+
+def create_transfer(base_url: str, path: Path, sha256: str) -> str:
+    """Создаёт на сервере заявку на передачу файла.
+
+    Отправляет ``POST /transfers`` с именем, размером и SHA-256 файла
+    и возвращает полный адрес созданной заявки из заголовка ``Location``.
+
+    Args:
+        base_url: Адрес сервера вида ``http://IPv4:порт``.
+        path: Путь к отправляемому файлу.
+        sha256: Контрольная сумма файла, вычисленная заранее.
+
+    Returns:
+        Полный адрес заявки, например
+        ``http://198.51.100.15:8000/transfers/<id>``.
+
+    Raises:
+        FileReadError: Если не удалось определить размер файла.
+        ConnectionLostError: Если сервер недоступен, истёк тайм-аут
+            или соединение оборвалось.
+        ProtocolError: Если в ответе нет заголовка ``Location``.
+        InsufficientStorageError: Если у получателя не хватает места (507).
+        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError as err:
+        raise FileReadError(
+            f"не удалось определить размер файла: {path}"
+        ) from err
+    offer = {"filename": path.name, "size": size, "sha256": sha256}
+
+    try:
+        response = requests.post(
+            urljoin(base_url, "/transfers"),
+            json=offer,
+            timeout=TIMEOUT,
+        )
+    except requests.exceptions.RequestException as err:
+        raise ConnectionLostError("разрыв соединения") from err
+    check_response(response)
+
+    location = response.headers.get("Location")
+    if not location:
+        raise ProtocolError("сервер не вернул адрес заявки")
+    card_url = urljoin(base_url, location)
+
+    return card_url
 
 
 def main(argv: list[str] | None = None) -> int:
