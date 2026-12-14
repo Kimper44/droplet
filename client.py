@@ -3,12 +3,39 @@
 import argparse
 import hashlib
 import ipaddress
+import requests
 import sys
+from http import HTTPStatus
 from pathlib import Path
 
-from errors import DropletError, FileReadError, ProtocolError
+from errors import (
+    DropletError,
+    FileReadError,
+    ProtocolError,
+    ConnectionLostError,
+    TransferDeclinedError,
+    NoResponseError,
+    ServerError,
+    TransferNotFoundError,
+    ChecksumMismatchError,
+    InsufficientStorageError,
+)
 
 CHUNK_SIZE = 64 * 1024
+ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
+    HTTPStatus.NOT_FOUND: (
+        TransferNotFoundError,
+        "заявка не найдена (возможно сервер перезапущен)"
+    ),
+    HTTPStatus.UNPROCESSABLE_CONTENT: (
+        ChecksumMismatchError,
+        "контрольная сумма не совпала"
+    ),
+    HTTPStatus.INSUFFICIENT_STORAGE: (
+        InsufficientStorageError,
+        "на устройстве получателя недостаточно места"
+    ),
+}
 
 
 def parse_address(address: str) -> tuple[str, int]:
@@ -119,6 +146,57 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="адрес получателя в формате «IPv4-адрес:порт»"
     )
     return parser.parse_args(argv)
+
+
+def error_text(response: requests.Response) -> str:
+    """Достаёт текст ошибки из тела ответа сервера.
+
+    По протоколу тело ответа с ошибкой имеет вид ``{"error": "текст"}``.
+    Если тело не JSON или в нём нет строки ``error``, возвращается
+    запасной текст с кодом ответа.
+
+    Args:
+        response: Ответ сервера с кодом ошибки.
+
+    Returns:
+        Текст ошибки для пользователя.
+    """
+    fallback = f"сервер вернул код: {response.status_code}"
+    try:
+        data = response.json()
+    except ValueError:
+        return fallback
+    if not isinstance(data, dict):
+        return fallback
+    text = data.get("error")
+    if not isinstance(text, str) or not text.strip():
+        return fallback
+    return text
+
+
+def check_response(response: requests.Response) -> None:
+    """Проверяет ответ сервера и бросает исключение, если это ошибка.
+
+    Успешный ответ (код меньше 400) пропускается без изменений.
+    Для кодов 404, 422 и 507 бросаются отдельные исключения с текстом
+    из протокола, для остальных кодов ошибок — ``ServerError`` с текстом
+    из поля ``error`` тела ответа.
+
+    Args:
+        response: Ответ сервера на HTTP-запрос клиента.
+
+    Raises:
+        TransferNotFoundError: Если сервер ответил 404.
+        ChecksumMismatchError: Если сервер ответил 422.
+        InsufficientStorageError: Если сервер ответил 507.
+        ServerError: Если сервер ответил другим кодом 4xx или 5xx.
+    """
+    if response.ok:
+        return
+    if response.status_code in ERRORS_BY_STATUS:
+        error_class, text = ERRORS_BY_STATUS[response.status_code]
+        raise error_class(text)
+    raise ServerError(error_text(response))
 
 
 def main(argv: list[str] | None = None) -> int:
