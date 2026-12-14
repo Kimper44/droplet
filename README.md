@@ -35,8 +35,6 @@ droplet/
 - Pastushkova Sofya — Discovery & GUI
 - Simakov Kirill — Server
 
-Course project for the AIP course, MIEM HSE University, 2026.
-
 ---
 
 <a name="ru"></a>
@@ -73,5 +71,3 @@ droplet/
 - Внуков Александр — Клиентская часть
 - Пастушкова Софья О. — Обнаружение и интерфейс
 - Симаков Кирилл С. — Серверная часть
-
-Учебный проект по предмету «АИП», МИЭМ НИУ ВШЭ, 2026.
