@@ -33,7 +33,7 @@ class ServerError(DropletError):
     """
 
 
-class TransferNotFound(ServerError):
+class TransferNotFoundError(ServerError):
     """Сервер не нашёл заявку (код 404)."""
 
 
