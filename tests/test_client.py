@@ -14,13 +14,27 @@ from errors import (
     InsufficientStorageError,
     ProtocolError,
     ServerError,
-    TransferNotFoundError
+    TransferNotFoundError,
 )
 
 URL = "http://droplet.test/"
 
 
-def fake_response(status, **kwargs):
+def fake_response(status: int, **kwargs) -> requests.Response:
+    """Создаёт ответ сервера с заданным кодом и телом без обращения к сети.
+
+    Запрос перехватывается библиотекой ``responses``, поэтому функция
+    возвращает настоящий объект ``requests.Response``, как при работе
+    с сервером.
+
+    Args:
+        status: HTTP-код ответа, например 200 или 404.
+        **kwargs: Тело ответа для ``responses``: ``json=`` для JSON
+            или ``body=`` для произвольного текста.
+
+    Returns:
+        Ответ сервера с указанными кодом и телом.
+    """
     with responses.RequestsMock() as mock:
         mock.get(URL, status=status, **kwargs)
         return requests.get(URL)
@@ -200,10 +214,7 @@ def test_error_text_invalid_body(kwargs):
     assert "500" in client.error_text(response)
 
 
-@pytest.mark.parametrize(
-    "status",
-    [200, 201]
-)
+@pytest.mark.parametrize("status", [200, 201])
 def test_check_response_ok(status):
     client.check_response(fake_response(status))
 
