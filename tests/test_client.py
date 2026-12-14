@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 import client
-from errors import ProtocolError, FileReadError
+from errors import (
+    ProtocolError,
+    FileReadError,
+)
 
 
 @pytest.mark.parametrize(

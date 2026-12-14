@@ -3,29 +3,27 @@
 import argparse
 import hashlib
 import ipaddress
-import requests
 import sys
 from http import HTTPStatus
 from pathlib import Path
 
+import requests
+
 from errors import (
+    ChecksumMismatchError,
     DropletError,
     FileReadError,
+    InsufficientStorageError,
     ProtocolError,
-    ConnectionLostError,
-    TransferDeclinedError,
-    NoResponseError,
     ServerError,
     TransferNotFoundError,
-    ChecksumMismatchError,
-    InsufficientStorageError,
 )
 
 CHUNK_SIZE = 64 * 1024
 ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
     HTTPStatus.NOT_FOUND: (
         TransferNotFoundError,
-        "заявка не найдена (возможно сервер перезапущен)"
+        "заявка не найдена (возможно, сервер перезапущен)"
     ),
     HTTPStatus.UNPROCESSABLE_CONTENT: (
         ChecksumMismatchError,
