@@ -43,3 +43,11 @@ class ChecksumMismatchError(ServerError):
 
 class InsufficientStorageError(ServerError):
     """На устройстве получателя недостаточно места для файла (код 507)."""
+
+
+class DiscoveryError(DropletError):
+    """Ошибка при обнаружении устройств в локальной сети."""
+
+
+class DiscoveryTimeoutError(DiscoveryError):
+    """Не удалось получить ответ за время ожидания."""
