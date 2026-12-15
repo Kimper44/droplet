@@ -23,6 +23,21 @@ URL = "http://droplet.test/"
 BASE_URL = "http://198.51.100.1:8000"
 
 
+@pytest.fixture
+def sample_file(tmp_path):
+    """Создаёт временный файл file.txt с содержимым ``b"test"``.
+
+    Args:
+        tmp_path: Временная папка теста (встроенная фикстура pytest).
+
+    Returns:
+        Путь к созданному файлу.
+    """
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"test")
+    return file
+
+
 def fake_response(status: int, **kwargs) -> requests.Response:
     """Создаёт ответ сервера с заданным кодом и телом без обращения к сети.
 
@@ -105,16 +120,14 @@ def test_parse_address_invalid_port(address):
         client.parse_address(address)
 
 
-def test_file_sha256_ok(tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
-    assert client.file_sha256(file) == hashlib.sha256(b"test").hexdigest()
+def test_file_sha256_ok(sample_file):
+    assert client.file_sha256(
+        sample_file
+    ) == hashlib.sha256(b"test").hexdigest()
 
 
-def test_file_sha256_ok_str_path(tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
-    file_str = str(file)
+def test_file_sha256_ok_str_path(sample_file):
+    file_str = str(sample_file)
     assert client.file_sha256(file_str) == hashlib.sha256(b"test").hexdigest()
 
 
@@ -142,17 +155,14 @@ def test_file_sha256_directory(tmp_path):
         client.file_sha256(tmp_path)
 
 
-def test_file_sha256_read_error(tmp_path, monkeypatch):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
-
+def test_file_sha256_read_error(sample_file, monkeypatch):
     def broken_open(self, *args, **kwargs):
-        raise PermissionError(f"Отказано в доступе: {file}")
+        raise PermissionError(f"Отказано в доступе: {sample_file}")
 
     monkeypatch.setattr(Path, "open", broken_open)
 
     with pytest.raises(FileReadError):
-        client.file_sha256(file)
+        client.file_sha256(sample_file)
 
 
 def test_parse_args_ok():
@@ -168,10 +178,8 @@ def test_parse_args_missing_to():
         client.parse_args(["test.txt"])
 
 
-def test_main_ok(tmp_path, capsys):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
-    code = client.main([str(file), "--to", "198.51.100.50:8000"])
+def test_main_ok(sample_file, capsys):
+    code = client.main([str(sample_file), "--to", "198.51.100.50:8000"])
     assert code == 0
     assert "file.txt" in capsys.readouterr().out
 
@@ -180,10 +188,8 @@ def test_main_ok(tmp_path, capsys):
     "address",
     ["198.51.100.x:8000", "198.51.100.50:abc"]
 )
-def test_main_invalid_address(address, tmp_path, capsys):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
-    code = client.main([str(file), "--to", address])
+def test_main_invalid_address(address, sample_file, capsys):
+    code = client.main([str(sample_file), "--to", address])
     assert code == 1
     assert "Ошибка" in capsys.readouterr().err
 
@@ -253,9 +259,7 @@ def test_check_response_protocol_text():
 
 
 @responses.activate
-def test_create_transfer_ok(tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
+def test_create_transfer_ok(sample_file):
     sha256 = "0" * 64
     responses.post(
         BASE_URL + "/transfers",
@@ -263,7 +267,7 @@ def test_create_transfer_ok(tmp_path):
         json={},
         headers={"Location": "/transfers/abc"},
     )
-    card_url = client.create_transfer(BASE_URL, file, sha256)
+    card_url = client.create_transfer(BASE_URL, sample_file, sha256)
     assert card_url == BASE_URL + "/transfers/abc"
 
     sent = responses.calls[0].request
@@ -284,34 +288,28 @@ def test_create_transfer_ok(tmp_path):
     ]
 )
 @responses.activate
-def test_create_transfer_connection_error(error, tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
+def test_create_transfer_connection_error(error, sample_file):
     responses.post(BASE_URL + "/transfers", body=error())
     with pytest.raises(ConnectionLostError):
-        client.create_transfer(BASE_URL, file, "0" * 64)
+        client.create_transfer(BASE_URL, sample_file, "0" * 64)
 
 
 @responses.activate
-def test_create_transfer_server_error(tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
+def test_create_transfer_server_error(sample_file):
     responses.post(
         BASE_URL + "/transfers",
         status=507,
         json={"error": "недостаточно места на сервере"},
     )
     with pytest.raises(InsufficientStorageError):
-        client.create_transfer(BASE_URL, file, "0" * 64)
+        client.create_transfer(BASE_URL, sample_file, "0" * 64)
 
 
 @responses.activate
-def test_create_transfer_no_location(tmp_path):
-    file = tmp_path / "file.txt"
-    file.write_bytes(b"test")
+def test_create_transfer_no_location(sample_file):
     responses.post(BASE_URL + "/transfers", status=201, json={})
     with pytest.raises(ProtocolError):
-        client.create_transfer(BASE_URL, file, "0" * 64)
+        client.create_transfer(BASE_URL, sample_file, "0" * 64)
 
 
 @responses.activate
