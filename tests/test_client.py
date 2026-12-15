@@ -121,9 +121,8 @@ def test_parse_address_invalid_port(address):
 
 
 def test_file_sha256_ok(sample_file):
-    assert client.file_sha256(
-        sample_file
-    ) == hashlib.sha256(b"test").hexdigest()
+    expected = hashlib.sha256(b"test").hexdigest()
+    assert client.file_sha256(sample_file) == expected
 
 
 def test_file_sha256_ok_str_path(sample_file):
