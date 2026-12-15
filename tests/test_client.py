@@ -1,6 +1,7 @@
 """Тесты для модуля client."""
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import responses
 import client
 from errors import (
     ChecksumMismatchError,
+    ConnectionLostError,
     FileReadError,
     InsufficientStorageError,
     ProtocolError,
@@ -18,6 +20,7 @@ from errors import (
 )
 
 URL = "http://droplet.test/"
+BASE_URL = "http://198.51.100.1:8000"
 
 
 def fake_response(status: int, **kwargs) -> requests.Response:
@@ -247,3 +250,72 @@ def test_check_response_protocol_text():
     with pytest.raises(ChecksumMismatchError) as exc_info:
         client.check_response(response)
     assert str(exc_info.value) == client.ERRORS_BY_STATUS[422][1]
+
+
+@responses.activate
+def test_create_transfer_ok(tmp_path):
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"test")
+    sha256 = "0" * 64
+    responses.post(
+        BASE_URL + "/transfers",
+        status=201,
+        json={},
+        headers={"Location": "/transfers/abc"},
+    )
+    card_url = client.create_transfer(BASE_URL, file, sha256)
+    assert card_url == BASE_URL + "/transfers/abc"
+
+    sent = responses.calls[0].request
+    assert json.loads(sent.body) == {
+        "filename": "file.txt",
+        "size": 4,
+        "sha256": sha256,
+    }
+    assert sent.headers["Content-Type"] == "application/json"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.exceptions.ConnectionError,
+        requests.exceptions.ConnectTimeout,
+        requests.exceptions.ReadTimeout,
+    ]
+)
+@responses.activate
+def test_create_transfer_connection_error(error, tmp_path):
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"test")
+    responses.post(BASE_URL + "/transfers", body=error())
+    with pytest.raises(ConnectionLostError):
+        client.create_transfer(BASE_URL, file, "0" * 64)
+
+
+@responses.activate
+def test_create_transfer_server_error(tmp_path):
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"test")
+    responses.post(
+        BASE_URL + "/transfers",
+        status=507,
+        json={"error": "недостаточно места на сервере"},
+    )
+    with pytest.raises(InsufficientStorageError):
+        client.create_transfer(BASE_URL, file, "0" * 64)
+
+
+@responses.activate
+def test_create_transfer_no_location(tmp_path):
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"test")
+    responses.post(BASE_URL + "/transfers", status=201, json={})
+    with pytest.raises(ProtocolError):
+        client.create_transfer(BASE_URL, file, "0" * 64)
+
+
+@responses.activate
+def test_create_transfer_missing_file(tmp_path):
+    file = tmp_path / "none.txt"
+    with pytest.raises(FileReadError):
+        client.create_transfer(BASE_URL, file, "0" * 64)
