@@ -6,11 +6,13 @@ import ipaddress
 import sys
 from http import HTTPStatus
 from pathlib import Path
+from urllib.parse import urljoin
 
 import requests
 
 from errors import (
     ChecksumMismatchError,
+    ConnectionLostError,
     DropletError,
     FileReadError,
     InsufficientStorageError,
@@ -20,6 +22,7 @@ from errors import (
 )
 
 CHUNK_SIZE = 64 * 1024
+TIMEOUT = (5, 30)
 ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
     HTTPStatus.NOT_FOUND: (
         TransferNotFoundError,
@@ -57,30 +60,30 @@ def parse_address(address: str) -> tuple[str, int]:
     address = address.strip()
     if address.count(":") != 1:
         raise ProtocolError(
-            f"Адрес должен быть в формате «IPv4-адрес:порт», "
+            f"адрес должен быть в формате «IPv4-адрес:порт», "
             f"получено: {address}"
         )
 
     host, port_text = address.split(":")
     if not host:
-        raise ProtocolError(f"Не указан хост в адресе: {address}")
+        raise ProtocolError(f"не указан хост в адресе: {address}")
     try:
         ipaddress.IPv4Address(host)
     except ValueError as err:
         raise ProtocolError(
-            f"Некорректный формат IPv4-адреса — {err}"
+            f"некорректный формат IPv4-адреса — {err}"
         ) from err
     if not port_text:
-        raise ProtocolError(f"Не указан порт в адресе: {address}")
+        raise ProtocolError(f"не указан порт в адресе: {address}")
     if not (port_text.isascii() and port_text.isdigit()):
-        raise ProtocolError(f"Некорректный формат порта: {port_text}")
+        raise ProtocolError(f"некорректный формат порта: {port_text}")
     if len(port_text) > 5:
         raise ProtocolError(
-            f"Порт не может быть длиннее 5 цифр: {port_text}"
+            f"порт не может быть длиннее 5 цифр: {port_text}"
         )
     port = int(port_text)
     if not 1 <= port <= 65535:
-        raise ProtocolError(f"Порт вне диапазона 1-65535: {port}")
+        raise ProtocolError(f"порт вне диапазона 1-65535: {port}")
 
     return host, port
 
@@ -103,7 +106,7 @@ def file_sha256(path: str | Path) -> str:
     """
     path = Path(path)
     if not path.is_file():
-        raise FileReadError(f"Файл не найден: {path}")
+        raise FileReadError(f"файл не найден: {path}")
 
     hasher = hashlib.sha256()
     try:
@@ -111,7 +114,7 @@ def file_sha256(path: str | Path) -> str:
             while chunk := f.read(CHUNK_SIZE):
                 hasher.update(chunk)
     except OSError as err:
-        raise FileReadError(f"Не удалось прочитать файл: {path}") from err
+        raise FileReadError(f"не удалось прочитать файл: {path}") from err
 
     return hasher.hexdigest()
 
@@ -195,6 +198,55 @@ def check_response(response: requests.Response) -> None:
         error_class, text = ERRORS_BY_STATUS[response.status_code]
         raise error_class(text)
     raise ServerError(error_text(response))
+
+
+def create_transfer(base_url: str, path: Path, sha256: str) -> str:
+    """Создаёт на сервере заявку на передачу файла.
+
+    Отправляет ``POST /transfers`` с именем, размером и SHA-256 файла
+    и возвращает полный адрес созданной заявки из заголовка ``Location``.
+
+    Args:
+        base_url: Адрес сервера вида ``http://IPv4:порт``.
+        path: Путь к отправляемому файлу.
+        sha256: Контрольная сумма файла, вычисленная заранее.
+
+    Returns:
+        Полный адрес заявки, например
+        ``http://198.51.100.15:8000/transfers/<id>``.
+
+    Raises:
+        FileReadError: Если не удалось определить размер файла.
+        ConnectionLostError: Если сервер недоступен, истёк тайм-аут
+            или соединение оборвалось.
+        ProtocolError: Если в ответе нет заголовка ``Location``.
+        InsufficientStorageError: Если у получателя не хватает места (507).
+        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError as err:
+        raise FileReadError(
+            f"не удалось определить размер файла: {path}"
+        ) from err
+    offer = {"filename": path.name, "size": size, "sha256": sha256}
+
+    try:
+        response = requests.post(
+            urljoin(base_url, "/transfers"),
+            json=offer,
+            timeout=TIMEOUT,
+        )
+    except requests.exceptions.RequestException as err:
+        raise ConnectionLostError("разрыв соединения") from err
+    check_response(response)
+
+    location = response.headers.get("Location")
+    if not location:
+        raise ProtocolError("сервер не вернул адрес заявки")
+    card_url = urljoin(base_url, location)
+
+    return card_url
 
 
 def main(argv: list[str] | None = None) -> int:
