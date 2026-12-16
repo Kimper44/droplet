@@ -6,6 +6,8 @@
 
 import socket
 import json
+import time
+import threading
 
 from errors import DiscoveryError, DiscoveryTimeoutError
 
@@ -23,7 +25,7 @@ def create_discovery_socket() -> socket.socket:
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.settimeout(2)
+        sock.settimeout(None)
         return sock
     except OSError as err:
         if sock is not None:
@@ -141,3 +143,80 @@ def parse_discovery_response(data: bytes) -> dict | None:
         return response
 
     return None
+
+
+def discover_servers(stop_event: threading.Event) \
+        -> dict[tuple[str, int], dict[str, str | float]]:
+    """Обнаруживает доступные серверы Droplet в локальной сети.
+
+    Отправляет широковещательные UDP-запросы каждые 2 секунды и
+    принимает ответы от серверов в течение 2 секунд после каждого
+    запроса. Проверяет корректность полученных ответов и сохраняет
+    информацию об обнаруженных серверах. Если сервер повторно
+    отвечает, обновляет время последнего получения ответа.
+    Удаляет серверы, от которых не поступало ответов более 6 секунд.
+
+    Обнаружение продолжается до установки события остановки
+    stop_event. После завершения работы UDP-сокет закрывается.
+
+    Args:
+        stop_event (threading.Event): Событие, сигнализирующее
+            о необходимости остановить обнаружение серверов.
+
+    Returns:
+        dict[tuple[str, int], dict[str, str | float]]: Словарь
+            обнаруженных серверов. Ключом является кортеж из IP-адреса
+            и HTTP-порта сервера. Значение содержит название сервера
+            (name) и время последнего получения ответа (last_seen).
+
+    Raises:
+        DiscoveryError: Не удалось создать, настроить или использовать
+            UDP-сокет, либо отправить или получить UDP-данные.
+    """
+    servers = {}
+    message = create_discovery_message()
+    sock = create_discovery_socket()
+    last_request = 0.0
+    try:
+        while not stop_event.is_set():
+            current_time = time.monotonic()
+
+            if current_time - last_request >= 2:
+                send_discovery_request(sock, message)
+                last_request = current_time
+
+                deadline = time.monotonic() + 2
+
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if stop_event.is_set() or remaining <= 0:
+                        break
+                    sock.settimeout(min(remaining, 0.1))
+
+                    try:
+                        data, address = receive_discovery_response(sock)
+                    except DiscoveryTimeoutError:
+                        continue
+
+                    response = parse_discovery_response(data)
+
+                    if response is not None:
+                        server_key = (address[0], response["http_port"])
+
+                        servers[server_key] = {
+                            "name": response["name"],
+                            "last_seen": time.monotonic()
+                        }
+                if stop_event.is_set():
+                    break
+            else:
+                stop_event.wait(0.1)
+
+            check_time = time.monotonic()
+
+            for server_key, server_info in list(servers.items()):
+                if check_time - server_info["last_seen"] > 6:
+                    del servers[server_key]
+        return servers
+    finally:
+        sock.close()
