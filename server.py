@@ -2,7 +2,11 @@
 
 import argparse
 import hashlib
-import ntpath
+import errno
+import json
+import shutil
+import socket
+import unicodedata
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from queue import Queue
@@ -14,12 +18,21 @@ from uuid import uuid4
 
 from flask import Flask, request, url_for
 from werkzeug.exceptions import Conflict, HTTPException, InternalServerError
-from werkzeug.exceptions import NotFound, UnsupportedMediaType
+from werkzeug.exceptions import LengthRequired, NotFound, RequestEntityTooLarge
+from werkzeug.exceptions import UnprocessableEntity, UnsupportedMediaType
+from werkzeug.serving import make_server
 
 from errors import ProtocolError
 
 MAX_OFFER_KIB = 8
 BLOCK_SIZE = 64 * 1024
+
+
+class NoSpace(HTTPException):
+    """Свободного места не хватает для приёма файла."""
+
+    code = 507
+    description = "На устройстве получателя недостаточно места."
 
 
 def read_filename(value: object) -> str:
@@ -32,14 +45,27 @@ def read_filename(value: object) -> str:
         Имя файла в исходном написании.
 
     Raises:
-        ProtocolError: Если имя пустое или содержит путь.
+        ProtocolError: Если имя нельзя использовать для передачи.
     """
     if not isinstance(value, str) or not value.strip():
         raise ProtocolError("Укажите имя файла.")
     if value in (".", "..") or "/" in value or "\\" in value:
         raise ProtocolError("Передайте только имя файла без пути.")
-    if ntpath.isreserved(value) or not value.isprintable():
-        raise ProtocolError("В имени файла есть недопустимый символ.")
+    try:
+        length = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ProtocolError("Имя файла должно быть в UTF-8.") from error
+    if length > 255 or value.endswith((" ", ".")):
+        raise ProtocolError("Слишком длинное имя или точка/пробел в конце.")
+    for char in value:
+        if char in '<>:"|?*' or unicodedata.category(char) == "Cc":
+            raise ProtocolError("В имени файла есть недопустимый символ.")
+    stem = value.split(".", 1)[0].rstrip(" ").upper()
+    if stem in ("CON", "PRN", "AUX", "NUL"):
+        raise ProtocolError("Это имя занято в Windows.")
+    if stem[:3] in ("COM", "LPT") and len(stem) == 4:
+        if stem[3] in "123456789":
+            raise ProtocolError("Это имя занято в Windows.")
     return value
 
 
@@ -89,7 +115,7 @@ class Transfer:
         filename: Имя файла без пути.
         size: Ожидаемое число байтов.
         sha256: Ожидаемая сумма SHA-256.
-        status: Состояние от `pending` до `declined` или `completed`.
+        status: Текущее состояние заявки, например `pending`.
     """
 
     id: str
@@ -129,12 +155,17 @@ class Receiver:
 
         Raises:
             ProtocolError: Если данные заявки неверны.
+            NoSpace: Если файл не поместится в папку приёма.
+            OSError: Если папка недоступна.
         """
         if not isinstance(data, dict):
             raise ProtocolError("Передайте заявку в виде JSON-объекта.")
         filename = read_filename(data.get("filename"))
         size = read_size(data.get("size"))
         sha256 = read_sha256(data.get("sha256"))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(self.folder).free < size:
+            raise NoSpace()
         transfer = Transfer(uuid4().hex, filename, size, sha256)
         with self._lock:
             self._transfers[transfer.id] = transfer
@@ -185,6 +216,8 @@ class Receiver:
             transfer = self._transfers.get(transfer_id)
             if transfer is None:
                 raise ProtocolError("Заявка не найдена.")
+            if transfer.status == "cancelled":
+                raise ProtocolError("Заявка отменена отправителем.")
             if transfer.status != "pending":
                 raise ProtocolError("Решение по заявке уже принято.")
             if accept:
@@ -194,6 +227,29 @@ class Receiver:
             updated = replace(transfer, status=status)
             self._transfers[transfer_id] = updated
             return updated
+
+    def cancel(self, transfer_id: str) -> Transfer:
+        """Отменить заявку по просьбе отправителя.
+
+        Args:
+            transfer_id: Номер заявки.
+
+        Returns:
+            Карточка со статусом cancelled.
+
+        Raises:
+            NotFound: Заявка не найдена.
+            Conflict: Файл уже принимается или заявка закрыта.
+        """
+        with self._lock:
+            card = self._transfers.get(transfer_id)
+            if card is None:
+                raise NotFound("Заявка не найдена.")
+            if card.status not in ("pending", "accepted"):
+                raise Conflict("Эту заявку уже нельзя отменить.")
+            card = replace(card, status="cancelled")
+            self._transfers[transfer_id] = card
+            return card
 
     def receive(self, transfer_id: str, stream: BinaryIO) -> Transfer:
         """Принять содержимое ранее одобренного файла.
@@ -208,7 +264,8 @@ class Receiver:
         Raises:
             NotFound: Если заявка неизвестна.
             Conflict: Если текущий статус не разрешает запись.
-            ProtocolError: Если размер или сумма отличаются от заявки.
+            ProtocolError: Если размер отличается от заявки.
+            UnprocessableEntity: Если сумма не совпала.
             OSError: Если не удалось сохранить файл.
         """
         with self._lock:
@@ -221,7 +278,6 @@ class Receiver:
 
         final_card = card
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=self.folder) as temp:
                 path = Path(temp) / card.filename
                 save_checked(stream, path, card)
@@ -242,7 +298,8 @@ def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
         card: Ожидаемые размер и контрольная сумма.
 
     Raises:
-        ProtocolError: Если данные расходятся с карточкой.
+        ProtocolError: Если размер отличается от заявки.
+        UnprocessableEntity: Если сумма не совпала.
         OSError: Если запись не удалась.
     """
     digest = hashlib.sha256()
@@ -260,7 +317,7 @@ def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
     if size != card.size:
         raise ProtocolError("Размер файла отличается от заявки.")
     if digest.hexdigest() != card.sha256:
-        raise ProtocolError("Сумма SHA-256 отличается от заявки.")
+        raise UnprocessableEntity("Контрольная сумма не совпала.")
 
 
 def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
@@ -296,10 +353,19 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
             ProtocolError: Если описание файла некорректно.
             RequestEntityTooLarge: Если описание больше 8 КиБ.
         """
-        request.max_content_length = MAX_OFFER_KIB * 1024
-        if not request.is_json:
+        if request.mimetype != "application/json":
             raise UnsupportedMediaType("Ожидается application/json.")
-        transfer = receiver.offer(request.get_json(silent=True))
+        limit = MAX_OFFER_KIB * 1024
+        if request.content_length and request.content_length > limit:
+            raise RequestEntityTooLarge("Заявка больше 8 КиБ.")
+        body = request.stream.read(limit + 1)
+        if len(body) > limit:
+            raise RequestEntityTooLarge("Заявка больше 8 КиБ.")
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (ValueError, RecursionError) as error:
+            raise ProtocolError("Ожидается JSON в UTF-8.") from error
+        transfer = receiver.offer(data)
         if inbox is not None:
             inbox.put(transfer)
         address = url_for("get_transfer", transfer_id=transfer.id)
@@ -323,9 +389,21 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
             raise NotFound("Заявка не найдена.")
         return asdict(transfer)
 
+    @app.delete("/transfers/<transfer_id>")
+    def cancel_transfer(transfer_id: str):
+        """Отменить передачу файла.
+
+        Args:
+            transfer_id: Номер из адреса.
+
+        Returns:
+            Карточка отменённой заявки.
+        """
+        return asdict(receiver.cancel(transfer_id))
+
     @app.put("/transfers/<transfer_id>/content")
     def upload(transfer_id: str):
-        """Принять байты файла, в том числе без заголовка Content-Type.
+        """Принять байты файла после согласия получателя.
 
         Args:
             transfer_id: Номер согласованной заявки.
@@ -337,16 +415,40 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
             UnsupportedMediaType: Если тело не имеет двоичного типа.
             NotFound: Если номера нет в списке заявок.
             Conflict: Если состояние заявки не разрешает загрузку.
-            ProtocolError: Если размер или сумма не совпали.
-            InternalServerError: Если не удалось сохранить файл.
+            LengthRequired: Если не указан размер тела.
+            ProtocolError: Если размер не совпал.
+            UnprocessableEntity: Если не совпала сумма.
+            OSError: Если запись не удалась.
         """
-        if request.mimetype not in ("", "application/octet-stream"):
+        card = receiver.get(transfer_id)
+        if card is None:
+            raise NotFound("Заявка не найдена.")
+        if card.status != "accepted":
+            raise Conflict("Для приёма файла нужен статус accepted.")
+        length = request.headers.get("Content-Length")
+        if length is None:
+            raise LengthRequired("Укажите Content-Length.")
+        if not length.isascii() or not length.isdecimal():
+            raise ProtocolError("Неверный Content-Length.")
+        if (length.lstrip("0") or "0") != str(card.size):
+            raise ProtocolError("Размер файла отличается от заявки.")
+        if request.mimetype != "application/octet-stream":
             raise UnsupportedMediaType("Ожидается application/octet-stream.")
-        try:
-            card = receiver.receive(transfer_id, request.stream)
-        except OSError as error:
-            raise InternalServerError("Не удалось сохранить файл.") from error
-        return asdict(card)
+        return asdict(receiver.receive(transfer_id, request.stream)), 201
+
+    @app.errorhandler(OSError)
+    def disk_error(error):
+        """Сообщить клиенту об ошибке диска.
+
+        Args:
+            error: Ошибка при работе с папкой приёма.
+
+        Returns:
+            Ответ с кодом 507 или 500.
+        """
+        if error.errno == errno.ENOSPC:
+            return http_error(NoSpace())
+        return http_error(InternalServerError("Не удалось сохранить файл."))
 
     @app.errorhandler(ProtocolError)
     def invalid_data(error):
@@ -391,6 +493,8 @@ def confirm_offers(receiver: Receiver, inbox: Queue) -> None:
         card = inbox.get()
         if card is None:
             return
+        if receiver.get(card.id).status != "pending":
+            continue
         print(f"Файл {card.filename}, размер {card.size} байт.")
         try:
             answer = input("Принять? [да/нет] ").strip().lower()
@@ -402,19 +506,91 @@ def confirm_offers(receiver: Receiver, inbox: Queue) -> None:
             print(error)
 
 
+def discovery_reply(data: bytes, name: str, port: int) -> bytes | None:
+    """Подготовить ответ на поиск устройства.
+
+    Args:
+        data: Полученная датаграмма.
+        name: Имя компьютера для списка устройств.
+        port: Порт работающего HTTP-сервера.
+
+    Returns:
+        Ответ в UTF-8 или None для постороннего пакета.
+    """
+    if len(data) > 1024:
+        return None
+    try:
+        message = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(message, dict):
+        return None
+    if message.get("service") != "droplet":
+        return None
+    if message.get("type") != "discover":
+        return None
+    version = message.get("version")
+    if type(version) is not int or version != 1:
+        return None
+    reply = {
+        "service": "droplet", "type": "announce", "version": 1,
+        "name": name, "http_port": port,
+    }
+    return json.dumps(reply, ensure_ascii=False).encode("utf-8")
+
+
+def answer_discovery(sock: socket.socket, name: str, port: int) -> None:
+    """Отвечать каждому отправителю на его UDP-адрес.
+
+    Args:
+        sock: Сокет для поиска устройств.
+        name: Имя получателя.
+        port: Порт для заявок и файлов.
+    """
+    while True:
+        try:
+            data, address = sock.recvfrom(65535)
+            reply = discovery_reply(data, name, port)
+            if reply is not None:
+                sock.sendto(reply, address)
+        except OSError as error:
+            print(f"Ошибка UDP: {error}")
+            return
+
+
 def main() -> None:
     """Запустить сервер и консоль подтверждения файлов."""
     parser = argparse.ArgumentParser(description="Приём файлов Droplet")
     parser.add_argument("--folder", type=Path, default=Path("received"))
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--udp-port", type=int, default=8001)
+    parser.add_argument("--name", default=socket.gethostname()[:64])
     args = parser.parse_args()
+    if not 1 <= len(args.name) <= 64:
+        parser.error("Имя устройства должно содержать от 1 до 64 символов.")
+    if not 1 <= args.udp_port <= 65535 or not 0 <= args.port <= 65535:
+        parser.error("Неверный номер порта.")
     local_receiver = Receiver(args.folder)
     inbox = Queue()
     console = Thread(target=confirm_offers, args=(local_receiver, inbox))
     console.daemon = True
     console.start()
-    create_app(local_receiver, inbox).run(host=args.host, port=args.port)
+    app = create_app(local_receiver, inbox)
+    try:
+        with make_server(args.host, args.port, app, threaded=True) as http:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                udp.bind(("", args.udp_port))
+                search = Thread(target=answer_discovery,
+                                args=(udp, args.name, http.server_port),
+                                daemon=True)
+                search.start()
+                print(f"HTTP: {http.server_port}, UDP: {args.udp_port}")
+                http.serve_forever()
+    except OSError as error:
+        parser.exit(1, f"Не удалось запустить сервер: {error}\n")
+    except KeyboardInterrupt:
+        pass
 
 
 receiver = Receiver()
