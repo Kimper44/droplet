@@ -1,8 +1,8 @@
-"""Приём файлов по HTTP с подтверждением получателя и проверкой SHA-256."""
+"""Поиск по UDP и приём файлов по HTTP с проверкой SHA-256."""
 
 import argparse
-import hashlib
 import errno
+import hashlib
 import json
 import shutil
 import socket
@@ -29,14 +29,31 @@ BLOCK_SIZE = 64 * 1024
 
 
 class NoSpace(HTTPException):
-    """Свободного места не хватает для приёма файла."""
+    """На диске получателя не хватает места для файла.
+
+    Attributes:
+        code: Код HTTP 507.
+        description: Сообщение об ошибке для отправителя.
+    """
 
     code = 507
     description = "На устройстве получателя недостаточно места."
 
 
+def reject_constant(value: str) -> None:
+    """Отклоняет специальные числа, которые Python допускает при чтении JSON.
+
+    Args:
+        value: NaN, Infinity или -Infinity из сообщения.
+
+    Raises:
+        ValueError: Эти значения запрещены в JSON.
+    """
+    raise ValueError(f"Недопустимое число в JSON: {value}")
+
+
 def read_filename(value: object) -> str:
-    """Проверить имя предложенного файла.
+    """Проверяет, можно ли сохранить файл под указанным именем.
 
     Args:
         value: Поле `filename` из заявки.
@@ -45,7 +62,8 @@ def read_filename(value: object) -> str:
         Имя файла в исходном написании.
 
     Raises:
-        ProtocolError: Если имя нельзя использовать для передачи.
+        ProtocolError: Если имя пустое, содержит путь или запрещённые
+            символы, занято в Windows или длиннее 255 байт в UTF-8.
     """
     if not isinstance(value, str) or not value.strip():
         raise ProtocolError("Укажите имя файла.")
@@ -70,16 +88,17 @@ def read_filename(value: object) -> str:
 
 
 def read_size(value: object) -> int:
-    """Прочитать размер файла в байтах.
+    """Проверяет размер файла из заявки.
 
     Args:
         value: Поле `size` из заявки.
 
     Returns:
-        Целое число от нуля и выше.
+        Размер в байтах. У пустого файла он равен нулю.
 
     Raises:
-        ProtocolError: Если размер указан неверно.
+        ProtocolError: Если размер отрицательный или вместо целого числа
+            передали значение другого типа, в том числе True или False.
     """
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ProtocolError("Размер должен быть целым неотрицательным числом.")
@@ -87,7 +106,7 @@ def read_size(value: object) -> int:
 
 
 def read_sha256(value: object) -> str:
-    """Проверить запись контрольной суммы.
+    """Проверяет формат SHA-256 и переводит буквы в нижний регистр.
 
     Args:
         value: Поле `sha256` из заявки.
@@ -108,7 +127,7 @@ def read_sha256(value: object) -> str:
 
 @dataclass(frozen=True)
 class Transfer:
-    """Карточка одного предложенного файла.
+    """Заявка на передачу одного файла.
 
     Attributes:
         id: Уникальный номер заявки.
@@ -135,7 +154,7 @@ class Receiver:
     """
 
     def __init__(self, folder: Path = Path("received")):
-        """Подготовить пустой список заявок.
+        """Задаёт папку для файлов и создаёт пустой словарь заявок.
 
         Args:
             folder: Корневая папка для полученных файлов.
@@ -145,7 +164,7 @@ class Receiver:
         self._lock = Lock()
 
     def offer(self, data: object) -> Transfer:
-        """Зарегистрировать заявку, когда все её поля прошли проверку.
+        """Проверяет данные и свободное место перед созданием заявки.
 
         Args:
             data: JSON-объект с именем, размером и SHA-256 файла.
@@ -172,7 +191,7 @@ class Receiver:
         return transfer
 
     def get(self, transfer_id: str) -> Transfer | None:
-        """Найти заявку по номеру.
+        """Ищет заявку по номеру.
 
         Args:
             transfer_id: Идентификатор, выданный при регистрации.
@@ -184,7 +203,7 @@ class Receiver:
             return self._transfers.get(transfer_id)
 
     def pending(self) -> list[Transfer]:
-        """Собрать заявки для показа получателю.
+        """Возвращает заявки, по которым получатель ещё не ответил.
 
         Returns:
             Список карточек со статусом `pending`.
@@ -197,18 +216,18 @@ class Receiver:
         return result
 
     def decide(self, transfer_id: str, *, accept: bool) -> Transfer:
-        """Сохранить решение получателя. Этот метод вызывает местный интерфейс.
+        """Принимает или отклоняет заявку по решению получателя.
 
         Args:
             transfer_id: Номер рассматриваемой заявки.
             accept: `True` для согласия, `False` для отказа.
 
         Returns:
-            Карточка после принятия решения.
+            Карточка со статусом accepted или declined.
 
         Raises:
-            ProtocolError: Если номер неизвестен, решение уже принято
-                или accept имеет тип, отличный от bool.
+            ProtocolError: Если заявки нет, отправитель её отменил,
+                получатель уже ответил или accept имеет тип, отличный от bool.
         """
         if not isinstance(accept, bool):
             raise ProtocolError("Передайте решение как True или False.")
@@ -229,7 +248,7 @@ class Receiver:
             return updated
 
     def cancel(self, transfer_id: str) -> Transfer:
-        """Отменить заявку по просьбе отправителя.
+        """Отменяет заявку, пока загрузка файла ещё не началась.
 
         Args:
             transfer_id: Номер заявки.
@@ -252,7 +271,10 @@ class Receiver:
             return card
 
     def receive(self, transfer_id: str, stream: BinaryIO) -> Transfer:
-        """Принять содержимое ранее одобренного файла.
+        """Сохраняет файл в папке с номером заявки.
+
+        Если загрузка прервётся или проверка не пройдёт, сервер удалит
+        временный файл. Отправитель сможет повторить загрузку по той же заявке.
 
         Args:
             transfer_id: Номер заявки из адреса запроса.
@@ -290,11 +312,11 @@ class Receiver:
 
 
 def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
-    """Записать поток во временный файл, проверяя размер и SHA-256.
+    """Пишет файл по частям и сверяет его размер и SHA-256 с заявкой.
 
     Args:
-        stream: Входящие байты.
-        path: Путь в приватной временной папке заявки.
+        stream: Поток, из которого читаются байты файла.
+        path: Путь к временному файлу.
         card: Ожидаемые размер и контрольная сумма.
 
     Raises:
@@ -321,10 +343,10 @@ def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
 
 
 def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
-    """Связать HTTP-маршруты с получателем.
+    """Создаёт приложение Flask для приёма заявок и файлов.
 
     Args:
-        receiver: Получатель, к которому сможет обратиться и интерфейс.
+        receiver: Объект, который хранит заявки и принимает файлы.
         inbox: Очередь уведомлений для консоли. Для GUI можно опустить.
 
     Returns:
@@ -334,24 +356,26 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.get("/")
     def hello():
-        """Проверить доступность сервера.
+        """Позволяет проверить, что сервер запущен.
 
         Returns:
-            Текст для браузера.
+            Строка «Server is up and running».
         """
         return "Server is up and running"
 
     @app.post("/transfers")
     def offer_file():
-        """Зарегистрировать предложение файла.
+        """Создаёт заявку и передаёт её в очередь консоли, если она есть.
 
         Returns:
-            Карточка, код 201 и заголовок Location.
+            Карточка, код 201 и адрес заявки в заголовке Location.
 
         Raises:
-            UnsupportedMediaType: Если тело запроса не JSON.
+            UnsupportedMediaType: Если тип содержимого отличается от JSON.
             ProtocolError: Если описание файла некорректно.
-            RequestEntityTooLarge: Если описание больше 8 КиБ.
+            RequestEntityTooLarge: Если заявка больше 8 КиБ.
+            NoSpace: Если на диске не хватает места для файла.
+            OSError: Если не удалось открыть или создать папку приёма.
         """
         if request.mimetype != "application/json":
             raise UnsupportedMediaType("Ожидается application/json.")
@@ -362,7 +386,9 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         if len(body) > limit:
             raise RequestEntityTooLarge("Заявка больше 8 КиБ.")
         try:
-            data = json.loads(body.decode("utf-8"))
+            data = json.loads(
+                body.decode("utf-8"), parse_constant=reject_constant
+            )
         except (ValueError, RecursionError) as error:
             raise ProtocolError("Ожидается JSON в UTF-8.") from error
         transfer = receiver.offer(data)
@@ -373,7 +399,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.get("/transfers/<transfer_id>")
     def get_transfer(transfer_id: str):
-        """Показать состояние передачи.
+        """Возвращает отправителю текущее состояние заявки.
 
         Args:
             transfer_id: Номер из адреса запроса.
@@ -391,25 +417,29 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.delete("/transfers/<transfer_id>")
     def cancel_transfer(transfer_id: str):
-        """Отменить передачу файла.
+        """Обрабатывает запрос отправителя на отмену заявки.
 
         Args:
             transfer_id: Номер из адреса.
 
         Returns:
             Карточка отменённой заявки.
+
+        Raises:
+            NotFound: Если заявки с таким номером нет.
+            Conflict: Если загрузка уже началась или заявка закрыта.
         """
         return asdict(receiver.cancel(transfer_id))
 
     @app.put("/transfers/<transfer_id>/content")
     def upload(transfer_id: str):
-        """Принять байты файла после согласия получателя.
+        """Проверяет заголовки запроса и передаёт файл получателю.
 
         Args:
             transfer_id: Номер согласованной заявки.
 
         Returns:
-            Карточка сохранённого файла.
+            Карточка со статусом completed и код 201.
 
         Raises:
             UnsupportedMediaType: Если тело не имеет двоичного типа.
@@ -438,13 +468,13 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.errorhandler(OSError)
     def disk_error(error):
-        """Сообщить клиенту об ошибке диска.
+        """Сообщает отправителю, почему файл не удалось сохранить.
 
         Args:
             error: Ошибка при работе с папкой приёма.
 
         Returns:
-            Ответ с кодом 507 или 500.
+            Ответ с кодом 507 при нехватке места и 500 при других ошибках.
         """
         if error.errno == errno.ENOSPC:
             return http_error(NoSpace())
@@ -452,7 +482,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.errorhandler(ProtocolError)
     def invalid_data(error):
-        """Объяснить ошибку в переданных данных.
+        """Возвращает причину ошибки в заявке или файле.
 
         Args:
             error: Исключение при проверке заявки или содержимого.
@@ -464,7 +494,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
     @app.errorhandler(HTTPException)
     def http_error(error):
-        """Передать сообщение Flask клиенту.
+        """Записывает текст ошибки HTTP в поле error ответа.
 
         Args:
             error: Исключение с HTTP-кодом.
@@ -481,9 +511,10 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
 
 def confirm_offers(receiver: Receiver, inbox: Queue) -> None:
-    """По очереди запросить решения в терминале получателя.
+    """Спрашивает в терминале, принять ли каждый из предложенных файлов.
 
-    Закрытый ввод означает отказ.
+    Ответ «да» разрешает передачу. Любой другой ответ или закрытие
+    ввода означает отказ. Если отправитель уже отменил заявку, пропускаем её.
 
     Args:
         receiver: Получатель запущенного сервера.
@@ -507,20 +538,23 @@ def confirm_offers(receiver: Receiver, inbox: Queue) -> None:
 
 
 def discovery_reply(data: bytes, name: str, port: int) -> bytes | None:
-    """Подготовить ответ на поиск устройства.
+    """Готовит ответ на запрос поиска устройств Droplet.
 
     Args:
-        data: Полученная датаграмма.
+        data: Байты входящего UDP-пакета.
         name: Имя компьютера для списка устройств.
         port: Порт работающего HTTP-сервера.
 
     Returns:
-        Ответ в UTF-8 или None для постороннего пакета.
+        Ответ с именем и HTTP-портом в кодировке UTF-8. Если запрос
+        не подходит по формату или превышает 1024 байта, возвращает None.
     """
     if len(data) > 1024:
         return None
     try:
-        message = json.loads(data.decode("utf-8"))
+        message = json.loads(
+            data.decode("utf-8"), parse_constant=reject_constant
+        )
     except (ValueError, RecursionError):
         return None
     if not isinstance(message, dict):
@@ -540,7 +574,7 @@ def discovery_reply(data: bytes, name: str, port: int) -> bytes | None:
 
 
 def answer_discovery(sock: socket.socket, name: str, port: int) -> None:
-    """Отвечать каждому отправителю на его UDP-адрес.
+    """Слушает UDP-порт и отвечает на адрес и порт отправителя.
 
     Args:
         sock: Сокет для поиска устройств.
@@ -559,7 +593,7 @@ def answer_discovery(sock: socket.socket, name: str, port: int) -> None:
 
 
 def main() -> None:
-    """Запустить сервер и консоль подтверждения файлов."""
+    """Запускает HTTP-сервер, поиск по UDP и подтверждение в консоли."""
     parser = argparse.ArgumentParser(description="Приём файлов Droplet")
     parser.add_argument("--folder", type=Path, default=Path("received"))
     parser.add_argument("--host", default="0.0.0.0")

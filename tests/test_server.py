@@ -17,7 +17,7 @@ from server import Receiver, confirm_offers, create_app
 
 @pytest.fixture
 def offer():
-    """Подготовить описание пустого файла.
+    """Готовит заявку на отправку пустого файла.
 
     Returns:
         Новый словарь для каждого теста.
@@ -33,7 +33,7 @@ def offer():
     (True, "accepted"), (False, "declined"),
 ])
 def test_transfer_decision(delivery, offer, accept, status):
-    """Проверить согласие, отказ и запрет повторного решения.
+    """Получатель может принять или отклонить заявку только один раз.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -71,7 +71,7 @@ def test_transfer_decision(delivery, offer, accept, status):
     ("sha256", "0" * 63), ("sha256", "g" * 64),
 ])
 def test_invalid_offer(offer, field, value):
-    """Проверить отказ в создании заявки с ошибочным полем.
+    """Сервер отклоняет заявку, если одно из полей заполнено неверно.
 
     Args:
         offer: Корректная заявка до замены поля.
@@ -88,7 +88,7 @@ def test_invalid_offer(offer, field, value):
 
 
 def test_invalid_requests():
-    """Проверить корневой адрес и ошибки входящих запросов."""
+    """Проверяет корневой адрес и ошибки входящих запросов."""
     client = create_app(Receiver()).test_client()
     assert client.post("/transfers", data="hello").status_code == 415
     malformed = client.post(
@@ -104,7 +104,7 @@ def test_invalid_requests():
 
 @pytest.fixture
 def delivery(tmp_path):
-    """Собрать изолированный сервер для теста.
+    """Создаёт сервер с отдельной папкой для каждого теста.
 
     Args:
         tmp_path: Временный каталог pytest.
@@ -118,7 +118,7 @@ def delivery(tmp_path):
 
 
 def propose(client, content):
-    """Предложить двоичный файл через HTTP.
+    """Создаёт заявку по размеру и SHA-256 переданных байтов.
 
     Args:
         client: Тестовый HTTP-клиент.
@@ -138,7 +138,7 @@ def propose(client, content):
 
 
 def upload(client, number, content):
-    """Отправить тело файла в тестовом запросе.
+    """Отправляет байты файла по номеру заявки.
 
     Args:
         client: Тестовый HTTP-клиент.
@@ -157,7 +157,7 @@ def upload(client, number, content):
 
 @pytest.mark.parametrize("data", [b"", bytes(range(256)) * 600])
 def test_save_two_files_with_same_name(delivery, data):
-    """Проверить сохранение двух одноимённых файлов.
+    """Файлы с одинаковым именем попадают в разные папки.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -180,7 +180,7 @@ def test_save_two_files_with_same_name(delivery, data):
     (b"ab", 400), (b"abcd", 400), (b"xyz", 422),
 ])
 def test_retry_after_bad_data(delivery, damaged, code):
-    """Проверить очистку и повтор после повреждённой передачи.
+    """Проверяет повторную загрузку после ошибки в размере или SHA-256.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -200,7 +200,7 @@ def test_retry_after_bad_data(delivery, damaged, code):
 
 
 def test_upload_requires_consent(delivery):
-    """Проверить запрет записи до согласия и после отказа.
+    """Сервер сохраняет файл только с согласия получателя.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -215,7 +215,7 @@ def test_upload_requires_consent(delivery):
 
 
 def test_failed_write_and_wrong_media_type(delivery):
-    """Проверить неверный тип тела и ошибку файловой системы.
+    """Проверяет ответы на неверный тип данных и ошибку записи.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -234,7 +234,7 @@ def test_failed_write_and_wrong_media_type(delivery):
 
 
 def test_overlapping_upload(delivery, monkeypatch):
-    """Попробовать начать вторую запись во время первой.
+    """Во время записи нельзя отменить заявку или начать второй PUT.
 
     Args:
         delivery: Получатель и его тестовый клиент.
@@ -246,7 +246,7 @@ def test_overlapping_upload(delivery, monkeypatch):
     original = server.save_checked
 
     def while_receiving(stream, path, card):
-        """Выполнить второй PUT до окончания первого.
+        """Пробует загрузить файл повторно и отменить текущую передачу.
 
         Args:
             stream: Поток первого запроса.
@@ -263,6 +263,11 @@ def test_overlapping_upload(delivery, monkeypatch):
 
 
 def test_client_file_and_local_confirmation(tmp_path):
+    """Сравнивает файл отправителя с копией, которую сохранил сервер.
+
+    Args:
+        tmp_path: Временная папка для исходного файла и его копии.
+    """
     source = tmp_path / "билет.txt"
     source.write_text("Билет на поезд\n", encoding="utf-8")
     receiver = Receiver(tmp_path / "копии")
@@ -301,6 +306,13 @@ def test_client_file_and_local_confirmation(tmp_path):
 
 
 def test_console_after_interface_decision(delivery, offer, monkeypatch):
+    """Проверяет, что консоль учитывает решение из другого интерфейса.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        offer: Заявка на пустой файл.
+        monkeypatch: Подменяет ввод в консоли на время теста.
+    """
     receiver, _ = delivery
     first = receiver.offer(offer)
     second = receiver.offer(offer)
@@ -309,6 +321,14 @@ def test_console_after_interface_decision(delivery, offer, monkeypatch):
         inbox.put(item)
 
     def answer(prompt):
+        """Имитирует отказ в интерфейсе, пока консоль ждёт ответа.
+
+        Args:
+            prompt: Вопрос, который программа передаёт в input.
+
+        Returns:
+            Согласие с пробелами и заглавными буквами.
+        """
         if receiver.get(first.id).status == "pending":
             receiver.decide(first.id, accept=False)
         return " ДА "
@@ -320,6 +340,11 @@ def test_console_after_interface_decision(delivery, offer, monkeypatch):
 
 
 def test_interrupted_upload_can_be_retried(delivery):
+    """Проверяет повторную отправку после обрыва соединения.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+    """
     receiver, http = delivery
     number = propose(http, b"abc")
     receiver.decide(number, accept=True)
@@ -335,6 +360,12 @@ def test_interrupted_upload_can_be_retried(delivery):
 
 
 def test_text_is_not_a_decision(delivery, offer):
+    """Метод decide принимает True или False. Строка «нет» вызовет ошибку.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        offer: Заявка на пустой файл.
+    """
     receiver, _ = delivery
     card = receiver.offer(offer)
     with pytest.raises(ProtocolError):
@@ -344,7 +375,12 @@ def test_text_is_not_a_decision(delivery, offer):
 
 @pytest.mark.parametrize("accept", [False, True])
 def test_cancel(delivery, accept):
-    """Отправитель может отменить ожидающую и принятую заявку."""
+    """Проверяет отмену заявки до начала загрузки.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        accept: Если True, получатель уже согласился принять файл.
+    """
     receiver, http = delivery
     number = propose(http, b"x")
     address = f"/transfers/{number}"
@@ -363,7 +399,11 @@ def test_cancel(delivery, accept):
 
 
 def test_upload_headers(delivery):
-    """Проверки заголовков не должны менять карточку."""
+    """После ошибки в заголовках заявка остаётся в статусе accepted.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+    """
     receiver, http = delivery
     number = propose(http, b"x")
     address = f"/transfers/{number}/content"
@@ -376,7 +416,12 @@ def test_upload_headers(delivery):
 
 
 def test_offer_boundaries(delivery, offer):
-    """Имя до 255 байт и заявка до 8192 байт разрешены."""
+    """Проверяет имя длиной 255 байт и заявку размером ровно 8 КиБ.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        offer: Заявка, в которой меняем имя и регистр букв в SHA-256.
+    """
     receiver, http = delivery
     offer["filename"] = "я" * 127 + "a"
     offer["sha256"] = offer["sha256"].upper()
@@ -396,7 +441,13 @@ def test_offer_boundaries(delivery, offer):
 
 
 def test_no_space_at_offer(delivery, offer, monkeypatch):
-    """При нехватке места пользователь не увидит заявку."""
+    """Если места мало, сервер отклоняет заявку до показа в консоли.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        offer: Заявка на пустой файл.
+        monkeypatch: Подменяет результат проверки свободного места.
+    """
     receiver, _ = delivery
     inbox = Queue()
     http = create_app(receiver, inbox).test_client()
@@ -412,12 +463,27 @@ def test_no_space_at_offer(delivery, offer, monkeypatch):
 
 
 def test_no_space_at_write(delivery, monkeypatch):
-    """После заполнения диска временный файл удаляется."""
+    """Если диск заполнился, файл можно отправить заново после очистки.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        monkeypatch: Помогает имитировать ошибку записи на диск.
+    """
     receiver, http = delivery
     number = propose(http, b"x")
     receiver.decide(number, accept=True)
 
     def full_disk(stream, path, card):
+        """Записывает один байт и имитирует заполнение диска.
+
+        Args:
+            stream: Поток с данными файла.
+            path: Путь к временному файлу.
+            card: Заявка, по которой идёт загрузка.
+
+        Raises:
+            OSError: После записи первого байта место заканчивается.
+        """
         path.write_bytes(b"x")
         raise OSError(errno.ENOSPC, "Диск заполнен")
 
@@ -450,7 +516,12 @@ def test_discovery():
 
 @pytest.mark.parametrize("accept", [True, False])
 def test_closed_offer(delivery, accept):
-    """Закрытая заявка хранится до перезапуска и не допускает отмены."""
+    """Закрытую заявку нельзя отменить. После перезапуска её номер исчезает.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        accept: При True файл принимают, при False от него отказываются.
+    """
     receiver, http = delivery
     number = propose(http, b"")
     receiver.decide(number, accept=accept)
@@ -463,3 +534,27 @@ def test_closed_offer(delivery, accept):
     wrong = http.post(address)
     assert wrong.status_code == 405
     assert wrong.json["error"]
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_invalid_json_numbers(delivery, offer, constant):
+    """Проверяет, как HTTP и UDP обрабатывают недопустимые числа в JSON.
+
+    Args:
+        delivery: Получатель и его тестовый клиент.
+        offer: Заявка на пустой файл.
+        constant: Значение, которое нельзя использовать в JSON.
+    """
+    receiver, http = delivery
+    offer["extra"] = float(constant)
+    response = http.post(
+        "/transfers", data=json.dumps(offer), content_type="application/json"
+    )
+    assert response.status_code == 400
+    assert response.json["error"]
+    assert receiver.pending() == []
+
+    query = {"service": "droplet", "type": "discover", "version": 1}
+    query["extra"] = float(constant)
+    data = json.dumps(query).encode()
+    assert server.discovery_reply(data, "Ноутбук", 8000) is None
