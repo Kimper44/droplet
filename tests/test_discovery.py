@@ -2,6 +2,7 @@
 
 import json
 import socket
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -108,3 +109,129 @@ def test_receive_discovery_response_error():
 
     with pytest.raises(DiscoveryError):
         discovery.receive_discovery_response(sock)
+
+
+# parse_discovery_response
+
+def valid_response(**changes):
+    """Создаёт корректный ответ сервера с возможностью изменить поля."""
+    response = {
+        "service": "droplet",
+        "type": "announce",
+        "version": 1,
+        "name": "Test device",
+        "http_port": 8080,
+    }
+    response.update(changes)
+    return json.dumps(response).encode("utf-8")
+
+
+def test_parse_discovery_response_ok():
+    """Проверяет разбор корректного ответа."""
+    result = discovery.parse_discovery_response(valid_response())
+
+    assert result == {"name": "Test device", "http_port": 8080}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"not json",
+        b"\\xff",
+        b"[]",
+        b"x" * (discovery.MAX_DATAGRAM_SIZE + 1),
+    ],
+)
+def test_parse_discovery_response_invalid_data(data):
+    """Некорректные данные и слишком большие датаграммы игнорируются."""
+    assert discovery.parse_discovery_response(data) is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"service": "other"},
+        {"type": "discover"},
+        {"version": 2},
+        {"name": ""},
+        {"name": "   "},
+        {"name": 123},
+        {"http_port": 0},
+        {"http_port": 65536},
+        {"http_port": "8080"},
+    ],
+)
+def test_parse_discovery_response_invalid_fields(changes):
+    """Ответ с неверными обязательными полями отклоняется."""
+    result = discovery.parse_discovery_response(valid_response(**changes))
+    assert result is None
+
+
+# collect_responses
+
+def test_collect_responses_ok():
+    """Собирает корректный ответ и возвращает данные устройства."""
+    sock = MagicMock()
+    stop_event = threading.Event()
+    packet = valid_response()
+    address = ("192.168.1.10", 8001)
+
+    with (
+        patch("discovery.receive_discovery_response",
+              side_effect=[(packet, address), DiscoveryTimeoutError()]),
+        patch("discovery.time.monotonic", side_effect=[0.0, 0.1, 2.0]),
+    ):
+        result = discovery.collect_responses(sock, 1.0, stop_event)
+
+    assert result == [("192.168.1.10", 8080, "Test device", 0.1)]
+    sock.settimeout.assert_called_once_with(0.1)
+
+
+def test_collect_responses_skips_invalid():
+    """Игнорирует некорректный пакет и сохраняет только корректный ответ."""
+    sock = MagicMock()
+    stop_event = threading.Event()
+    invalid_packet = b"not json"
+    valid_packet = valid_response()
+    address = ("192.168.1.10", 8001)
+
+    with (
+        patch(
+            "discovery.receive_discovery_response",
+            side_effect=[
+                (invalid_packet, address),
+                (valid_packet, address),
+                DiscoveryTimeoutError(),
+            ],
+        ),
+        patch(
+            "discovery.time.monotonic",
+            side_effect=[0.0, 0.1, 0.2, 0.3, 2.0],
+        ),
+    ):
+        result = discovery.collect_responses(sock, 1.0, stop_event)
+
+    assert result == [("192.168.1.10", 8080, "Test device", 0.2)]
+
+
+def test_collect_responses_stops_when_deadline_passed():
+    """Если срок сбора уже истёк, функция возвращает пустой список."""
+    sock = MagicMock()
+    stop_event = threading.Event()
+
+    with patch("discovery.time.monotonic", return_value=10.0):
+        result = discovery.collect_responses(sock, 10.0, stop_event)
+
+    assert result == []
+    sock.settimeout.assert_not_called()
+
+
+def test_collect_responses_stops_when_event_is_set():
+    """Установленное событие остановки завершает сбор ответов."""
+    sock = MagicMock()
+    stop_event = threading.Event()
+    stop_event.set()
+
+    result = discovery.collect_responses(sock, 100.0, stop_event)
+
+    assert result == []
