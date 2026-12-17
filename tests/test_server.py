@@ -5,12 +5,12 @@ import json
 from hashlib import sha256
 from io import BytesIO
 from queue import Queue
+from unittest.mock import Mock, call
 
 import pytest
 import requests
 
 import server
-from client import file_sha256, parse_address
 from errors import ProtocolError
 from server import Receiver, confirm_offers, create_app
 
@@ -273,12 +273,11 @@ def test_client_file_and_local_confirmation(tmp_path):
     receiver = Receiver(tmp_path / "копии")
     inbox = Queue()
     http = create_app(receiver, inbox).test_client()
-    host, port = parse_address("127.0.0.1:8000")
-    base = f"http://{host}:{port}"
+    base = "http://127.0.0.1:8000"
     offer = {
         "filename": source.name,
         "size": source.stat().st_size,
-        "sha256": file_sha256(source),
+        "sha256": sha256(source.read_bytes()).hexdigest(),
     }
     response = http.post("/transfers", json=offer, base_url=base)
     assert response.status_code == 201
@@ -533,6 +532,8 @@ def test_closed_offer(delivery, accept):
     assert restarted.get(address).status_code == 404
     wrong = http.post(address)
     assert wrong.status_code == 405
+    assert "GET" in wrong.allow
+    assert "DELETE" in wrong.allow
     assert wrong.json["error"]
 
 
@@ -558,3 +559,132 @@ def test_invalid_json_numbers(delivery, offer, constant):
     query["extra"] = float(constant)
     data = json.dumps(query).encode()
     assert server.discovery_reply(data, "Ноутбук", 8000) is None
+
+
+def test_console_eof(delivery, offer, monkeypatch):
+    """Если ввод закрыт, консоль отклоняет заявку.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        offer: Заявка на пустой файл.
+        monkeypatch: Подменяет ввод в терминале.
+    """
+    receiver, _ = delivery
+    card = receiver.offer(offer)
+    inbox = Queue()
+    inbox.put(card)
+    inbox.put(None)
+    monkeypatch.setattr("builtins.input", Mock(side_effect=EOFError))
+    confirm_offers(receiver, inbox)
+    assert receiver.get(card.id).status == "declined"
+
+
+def test_console_skips_cancelled(delivery, offer, monkeypatch):
+    """Консоль пропускает заявку, которую отправитель уже отменил.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        offer: Заявка на пустой файл.
+        monkeypatch: Позволяет проверить, вызывался ли input.
+    """
+    receiver, _ = delivery
+    card = receiver.offer(offer)
+    inbox = Queue()
+    inbox.put(card)
+    inbox.put(None)
+    receiver.cancel(card.id)
+    ask = Mock(return_value="да")
+    monkeypatch.setattr("builtins.input", ask)
+    confirm_offers(receiver, inbox)
+    ask.assert_not_called()
+    assert receiver.get(card.id).status == "cancelled"
+
+
+def test_discovery_after_socket_errors():
+    """После ошибок чтения и отправки сервер отвечает следующему клиенту."""
+    sock = Mock()
+    sock.fileno.return_value = 5
+    first = ("127.0.0.1", 8002)
+    second = ("127.0.0.1", 8003)
+    query = b'{"service":"droplet","type":"discover","version":1}'
+    sock.recvfrom.side_effect = [
+        ConnectionResetError(10054, "Порт клиента закрыт"),
+        (b"{}", first),
+        (query, first),
+        (query, second),
+        OSError(errno.EBADF, "Сокет закрыт"),
+    ]
+    sock.sendto.side_effect = [OSError("Ошибка отправки"), None]
+    server.answer_discovery(sock, "Ноутбук", 8012)
+    reply = server.discovery_reply(query, "Ноутбук", 8012)
+    expected = [call(reply, first), call(reply, second)]
+    assert sock.sendto.call_args_list == expected
+
+
+def test_offer_read_error(delivery):
+    """Обрыв при чтении заявки даёт 400 и не создаёт карточку.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+    """
+    receiver, http = delivery
+    stream = Mock()
+    stream.read.side_effect = OSError("Ошибка чтения")
+    response = http.post(
+        "/transfers", content_type="application/json",
+        environ_overrides={
+            "wsgi.input": stream,
+            "wsgi.input_terminated": True,
+        },
+    )
+    assert response.status_code == 400
+    assert response.json["error"]
+    assert receiver.pending() == []
+
+
+def test_upload_read_error(delivery):
+    """После ошибки чтения посреди файла загрузку можно повторить.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+    """
+    receiver, http = delivery
+    number = propose(http, b"abc")
+    receiver.decide(number, accept=True)
+    stream = Mock()
+    stream.read.side_effect = [b"a", ConnectionResetError()]
+    response = http.put(
+        f"/transfers/{number}/content",
+        content_type="application/octet-stream",
+        environ_overrides={
+            "wsgi.input": stream,
+            "wsgi.input_terminated": True,
+            "CONTENT_LENGTH": "3",
+        },
+    )
+    assert response.status_code == 400
+    assert response.json["error"]
+    assert list(receiver.folder.iterdir()) == []
+    assert receiver.get(number).status == "accepted"
+    assert upload(http, number, b"abc").status_code == 201
+
+
+def test_conflicting_upload_headers(delivery):
+    """Сервер отклоняет PUT с двумя способами задания длины тела.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+    """
+    receiver, http = delivery
+    number = propose(http, b"abc")
+    receiver.decide(number, accept=True)
+    address = f"/transfers/{number}/content"
+    response = http.put(
+        address, data=b"abc", content_type="application/octet-stream",
+        headers={"Transfer-Encoding": "chunked"},
+        environ_overrides={"wsgi.input_terminated": True},
+    )
+    assert response.status_code == 400
+    assert response.json["error"]
+    assert receiver.get(number).status == "accepted"
+    assert list(receiver.folder.iterdir()) == []

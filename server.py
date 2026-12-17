@@ -13,13 +13,15 @@ from queue import Queue
 from string import hexdigits
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
+from time import sleep
 from typing import BinaryIO
 from uuid import uuid4
 
 from flask import Flask, request, url_for
-from werkzeug.exceptions import Conflict, HTTPException, InternalServerError
-from werkzeug.exceptions import LengthRequired, NotFound, RequestEntityTooLarge
-from werkzeug.exceptions import UnprocessableEntity, UnsupportedMediaType
+from werkzeug.exceptions import ClientDisconnected, Conflict, HTTPException
+from werkzeug.exceptions import InternalServerError, LengthRequired, NotFound
+from werkzeug.exceptions import RequestEntityTooLarge, UnprocessableEntity
+from werkzeug.exceptions import UnsupportedMediaType
 from werkzeug.serving import make_server
 
 from errors import ProtocolError
@@ -286,7 +288,7 @@ class Receiver:
         Raises:
             NotFound: Если заявка неизвестна.
             Conflict: Если текущий статус не разрешает запись.
-            ProtocolError: Если размер отличается от заявки.
+            ProtocolError: Не удалось прочитать файл или размер не совпал.
             UnprocessableEntity: Если сумма не совпала.
             OSError: Если не удалось сохранить файл.
         """
@@ -303,12 +305,33 @@ class Receiver:
             with TemporaryDirectory(dir=self.folder) as temp:
                 path = Path(temp) / card.filename
                 save_checked(stream, path, card)
+                # После переименования старого пути уже нет, поэтому
+                # TemporaryDirectory при выходе не удалит готовый файл.
                 Path(temp).rename(self.folder / card.id)
             final_card = replace(card, status="completed")
         finally:
             with self._lock:
                 self._transfers[transfer_id] = final_card
         return final_card
+
+
+def read_chunk(stream: BinaryIO, size: int) -> bytes:
+    """Читает часть заявки или файла из HTTP-запроса.
+
+    Args:
+        stream: Поток данных от отправителя.
+        size: Сколько байтов можно прочитать за один раз.
+
+    Returns:
+        Прочитанные байты или b'' в конце потока.
+
+    Raises:
+        ProtocolError: Если соединение оборвалось или данные не прочитаны.
+    """
+    try:
+        return stream.read(size)
+    except (OSError, ClientDisconnected) as error:
+        raise ProtocolError("Не удалось прочитать данные запроса.") from error
 
 
 def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
@@ -320,7 +343,7 @@ def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
         card: Ожидаемые размер и контрольная сумма.
 
     Raises:
-        ProtocolError: Если размер отличается от заявки.
+        ProtocolError: Не удалось прочитать файл или размер не совпал.
         UnprocessableEntity: Если сумма не совпала.
         OSError: Если запись не удалась.
     """
@@ -328,7 +351,7 @@ def save_checked(stream: BinaryIO, path: Path, card: Transfer) -> None:
     size = 0
     with path.open("xb") as output:
         while True:
-            block = stream.read(BLOCK_SIZE)
+            block = read_chunk(stream, BLOCK_SIZE)
             if not block:
                 break
             size += len(block)
@@ -372,7 +395,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
 
         Raises:
             UnsupportedMediaType: Если тип содержимого отличается от JSON.
-            ProtocolError: Если описание файла некорректно.
+            ProtocolError: Ошибка чтения или неверное описание файла.
             RequestEntityTooLarge: Если заявка больше 8 КиБ.
             NoSpace: Если на диске не хватает места для файла.
             OSError: Если не удалось открыть или создать папку приёма.
@@ -382,7 +405,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         limit = MAX_OFFER_KIB * 1024
         if request.content_length and request.content_length > limit:
             raise RequestEntityTooLarge("Заявка больше 8 КиБ.")
-        body = request.stream.read(limit + 1)
+        body = read_chunk(request.stream, limit + 1)
         if len(body) > limit:
             raise RequestEntityTooLarge("Заявка больше 8 КиБ.")
         try:
@@ -446,7 +469,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
             NotFound: Если номера нет в списке заявок.
             Conflict: Если состояние заявки не разрешает загрузку.
             LengthRequired: Если не указан размер тела.
-            ProtocolError: Если размер не совпал.
+            ProtocolError: Ошибка чтения, длины или заголовков запроса.
             UnprocessableEntity: Если не совпала сумма.
             OSError: Если запись не удалась.
         """
@@ -458,6 +481,10 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         length = request.headers.get("Content-Length")
         if length is None:
             raise LengthRequired("Укажите Content-Length.")
+        if "Transfer-Encoding" in request.headers:
+            raise ProtocolError(
+                "Нельзя указать и Content-Length, и Transfer-Encoding."
+            )
         if not length.isascii() or not length.isdecimal():
             raise ProtocolError("Неверный Content-Length.")
         if (length.lstrip("0") or "0") != str(card.size):
@@ -492,6 +519,8 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         """
         return {"error": str(error)}, 400
 
+    # Начало заимствования из Flask, раздел Generic Exception Handlers.
+    # https://flask.palletsprojects.com/en/stable/errorhandling/
     @app.errorhandler(HTTPException)
     def http_error(error):
         """Записывает текст ошибки HTTP в поле error ответа.
@@ -506,6 +535,7 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         response.data = app.json.dumps({"error": error.description})
         response.content_type = "application/json"
         return response
+    # Конец заимствования из документации Flask.
 
     return app
 
@@ -574,22 +604,26 @@ def discovery_reply(data: bytes, name: str, port: int) -> bytes | None:
 
 
 def answer_discovery(sock: socket.socket, name: str, port: int) -> None:
-    """Слушает UDP-порт и отвечает на адрес и порт отправителя.
+    """Отвечает на запросы поиска, пока UDP-сокет открыт.
+
+    После сетевой ошибки делаем короткую паузу, чтобы при повторных
+    сбоях не занимать процессор постоянными попытками чтения.
 
     Args:
         sock: Сокет для поиска устройств.
         name: Имя получателя.
         port: Порт для заявок и файлов.
     """
-    while True:
+    while sock.fileno() != -1:
         try:
             data, address = sock.recvfrom(65535)
             reply = discovery_reply(data, name, port)
             if reply is not None:
                 sock.sendto(reply, address)
         except OSError as error:
-            print(f"Ошибка UDP: {error}")
-            return
+            if error.errno in (errno.EBADF, errno.ENOTSOCK):
+                return
+            sleep(0.05)
 
 
 def main() -> None:
@@ -605,12 +639,12 @@ def main() -> None:
         parser.error("Имя устройства должно содержать от 1 до 64 символов.")
     if not 1 <= args.udp_port <= 65535 or not 0 <= args.port <= 65535:
         parser.error("Неверный номер порта.")
-    local_receiver = Receiver(args.folder)
+    receiver = Receiver(args.folder)
     inbox = Queue()
-    console = Thread(target=confirm_offers, args=(local_receiver, inbox))
+    console = Thread(target=confirm_offers, args=(receiver, inbox))
     console.daemon = True
     console.start()
-    app = create_app(local_receiver, inbox)
+    app = create_app(receiver, inbox)
     try:
         with make_server(args.host, args.port, app, threaded=True) as http:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
@@ -626,9 +660,6 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
 
-
-receiver = Receiver()
-app = create_app(receiver)
 
 if __name__ == "__main__":
     main()
