@@ -4,28 +4,35 @@
 обработку ответов и отслеживание доступности обнаруженных устройств.
 """
 
-import socket
 import json
-import time
+import socket
 import threading
+import time
 
 from errors import DiscoveryError, DiscoveryTimeoutError
+
+DISCOVERY_PORT = 8001
+BROADCAST_ADDRESS = "255.255.255.255"
+DISCOVERY_PERIOD = 2
+DEVICE_TTL = 6
+MAX_DATAGRAM_SIZE = 1024
+RECV_BUFFER_SIZE = 65535
+RETRY_DELAY = 0.1
 
 
 def create_discovery_socket() -> socket.socket:
     """Создаёт и настраивает UDP-сокет для обнаружения серверов.
 
     Returns:
-        socket.socket: Настроенный UDP-сокет.
+        Настроенный UDP-сокет с разрешённой отправкой broadcast-пакетов.
 
     Raises:
-        DiscoveryError: Не удалось создать или настроить сокет.
+        DiscoveryError: Не удалось создать или настроить UDP-сокет.
     """
     sock = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.settimeout(None)
         return sock
     except OSError as err:
         if sock is not None:
@@ -43,38 +50,36 @@ def create_discovery_message() -> bytes:
     """Создаёт UDP-запрос для обнаружения серверов Droplet.
 
     Returns:
-        bytes: JSON-сообщение в кодировке UTF-8,
-            подготовленное для отправки через UDP.
+        JSON-запрос в кодировке UTF-8, готовый к отправке через UDP.
 
     Raises:
         DiscoveryError: Не удалось сформировать UDP-запрос.
     """
     try:
-        dictionary = {"service": "droplet", "type": "discover", "version": 1}
-        message = json.dumps(dictionary)
-        message = message.encode("utf-8")
-        return message
+        request = {"service": "droplet", "type": "discover", "version": 1}
+        return json.dumps(request).encode("utf-8")
     except (TypeError, ValueError) as err:
         raise DiscoveryError(
-            "Не удалось сформировать UDP-запрос для обнаружения серверов."
+            "не удалось сформировать UDP-запрос для обнаружения серверов"
         ) from err
 
 
-def send_discovery_request(sock: socket.socket, message: bytes) -> None:
+def send_discovery_request(
+        sock: socket.socket,
+        message: bytes,
+        address: tuple[str, int] = (BROADCAST_ADDRESS, DISCOVERY_PORT),
+) -> None:
     """Отправляет широковещательный UDP-запрос для поиска серверов.
 
     Args:
-        sock (socket.socket): Настроенный UDP-сокет.
-        message (bytes): Сообщение для отправки в формате JSON UTF-8.
-
-    Returns:
-        None: Функция не возвращает значение.
+        sock: Настроенный UDP-сокет.
+        message: Запрос в формате JSON UTF-8.
+        address: Адрес и UDP-порт назначения.
 
     Raises:
         DiscoveryError: Не удалось отправить UDP-запрос.
     """
     try:
-        address = ("255.255.255.255", 8001)
         sock.sendto(message, address)
     except OSError as err:
         raise DiscoveryError(
@@ -82,23 +87,23 @@ def send_discovery_request(sock: socket.socket, message: bytes) -> None:
         ) from err
 
 
-def receive_discovery_response(sock: socket.socket) \
-        -> tuple[bytes, tuple[str, int]]:
-    """Получает ответ от сервера Droplet по UDP.
+def receive_discovery_response(
+        sock: socket.socket,
+) -> tuple[bytes, tuple[str, int]]:
+    """Получает одну UDP-датаграмму и адрес её отправителя.
 
     Args:
-       sock (socket.socket): Настроенный UDP-сокет для обнаружения серверов.
+        sock: UDP-сокет с предварительно установленным тайм-аутом.
 
     Returns:
-       tuple[bytes, tuple[str, int]]: Полученные данные и адрес отправителя.
+        Кортеж из полученных байтов и адреса отправителя (IP, UDP-порт).
 
     Raises:
-        DiscoveryTimeoutError: Ответ не получен за время ожидания.
-        DiscoveryError: Произошла ошибка при получении UDP-ответа.
+        DiscoveryTimeoutError: За время ожидания UDP-ответ не получен.
+        DiscoveryError: Произошла ошибка при получении UDP-датаграммы.
     """
     try:
-        data, address = sock.recvfrom(1024)
-        return data, address
+        return sock.recvfrom(RECV_BUFFER_SIZE)
     except socket.timeout as err:
         raise DiscoveryTimeoutError(
             "Не получен UDP-ответ от сервера за отведённое время ожидания."
@@ -110,39 +115,51 @@ def receive_discovery_response(sock: socket.socket) \
 
 
 def parse_discovery_response(data: bytes) -> dict | None:
-    """Проверяет и разбирает UDP-ответ сервера Droplet.
+    """Проверяет UDP-ответ сервера и извлекает данные устройства.
+
+    Пакеты, не соответствующие формату announce протокола Droplet,
+    включая датаграммы размером более 1024 байт, игнорируются.
 
     Args:
-        data (bytes): Полученные UDP-данные.
+        data: Полученная UDP-датаграмма.
 
     Returns:
-        dict | None: Данные сервера, если ответ корректный,
-            иначе None.
+        Словарь с полями ``name`` и ``http_port`` либо ``None``,
+        если пакет необходимо игнорировать.
     """
+    if len(data) > MAX_DATAGRAM_SIZE:
+        return None
+
     try:
-        message = data.decode("utf-8")
-        response = json.loads(message)
+        response = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
+
     if not isinstance(response, dict):
         return None
-    if (
-            response.get("service") == "droplet" and
-            response.get("type") == "announce" and
-            type(response.get("version")) is int and
-            response.get("version") == 1
+
+    if not (
+            response.get("service") == "droplet"
+            and response.get("type") == "announce"
+            and type(response.get("version")) is int
+            and response.get("version") == 1
     ):
-        name = response.get("name")
-        if not isinstance(name, str) or not 1 <= len(name) <= 64:
-            return None
+        return None
 
-        http_port = response.get("http_port")
-        if type(http_port) is not int or not 1 <= http_port <= 65535:
-            return None
+    name = response.get("name")
+    if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= 64
+            or not name.strip()
+            or not name.isprintable()
+    ):
+        return None
 
-        return response
+    http_port = response.get("http_port")
+    if type(http_port) is not int or not 1 <= http_port <= 65535:
+        return None
 
-    return None
+    return {"name": name, "http_port": http_port}
 
 
 def discover_servers(stop_event: threading.Event) \
