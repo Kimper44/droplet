@@ -1,6 +1,7 @@
 """Тесты для модуля discovery."""
 
 import json
+import queue
 import socket
 import threading
 from unittest.mock import MagicMock, patch
@@ -235,3 +236,161 @@ def test_collect_responses_stops_when_event_is_set():
     result = discovery.collect_responses(sock, 100.0, stop_event)
 
     assert result == []
+
+
+# remove_expired
+
+def test_remove_expired_ok():
+    """Удаляет устройство, не отвечавшее дольше DEVICE_TTL."""
+    servers = {
+        ("192.168.1.10", 8080): {
+            "name": "Old device",
+            "last_seen": 1.0,
+        },
+        ("192.168.1.11", 8080): {
+            "name": "Recent device",
+            "last_seen": 9.0,
+        },
+    }
+
+    removed = discovery.remove_expired(servers, now=10.0)
+
+    assert removed == [("192.168.1.10", 8080)]
+    assert ("192.168.1.10", 8080) not in servers
+    assert ("192.168.1.11", 8080) in servers
+
+
+def test_remove_expired_nothing_expired():
+    """Не удаляет устройства, если срок их жизни ещё не истёк."""
+    servers = {
+        ("192.168.1.10", 8080): {
+            "name": "Laptop",
+            "last_seen": 9.0,
+        },
+    }
+
+    removed = discovery.remove_expired(servers, now=10.0)
+
+    assert removed == []
+    assert ("192.168.1.10", 8080) in servers
+
+
+# publish_update
+
+def test_publish_update_ok():
+    """Передаёт в очередь независимую копию словаря устройств."""
+    updates_queue = queue.Queue()
+    servers = {
+        ("192.168.1.10", 8080): {
+            "name": "Laptop",
+            "last_seen": 10.0,
+        },
+    }
+
+    discovery.publish_update(updates_queue, servers)
+    published = updates_queue.get_nowait()
+
+    assert published == servers
+    assert published is not servers
+    assert published[("192.168.1.10", 8080)] is not servers[
+        ("192.168.1.10", 8080)
+    ]
+
+
+def test_publish_update_without_queue():
+    """При отсутствии очереди функция ничего не публикует."""
+    assert discovery.publish_update(None, {}) is None
+
+
+# merge_responses
+
+def test_merge_responses_adds_device():
+    """Добавляет новое устройство и сообщает об изменении."""
+    servers = {}
+    responses = [("192.168.1.10", 8080, "Laptop", 10.0)]
+
+    changed = discovery.merge_responses(servers, responses)
+
+    assert changed is True
+    assert servers == {
+        ("192.168.1.10", 8080): {
+            "name": "Laptop",
+            "last_seen": 10.0,
+        },
+    }
+
+
+def test_merge_responses_same_name_only_updates_last_seen():
+    """Обновляет время ответа, не считая это изменением имени или состава."""
+    servers = {
+        ("192.168.1.10", 8080): {
+            "name": "Laptop",
+            "last_seen": 1.0,
+        },
+    }
+    responses = [("192.168.1.10", 8080, "Laptop", 10.0)]
+
+    changed = discovery.merge_responses(servers, responses)
+
+    assert changed is False
+    assert servers[("192.168.1.10", 8080)]["last_seen"] == 10.0
+
+
+# discover_servers
+
+def test_discover_servers_socket_error():
+    """Если сокет создать не удалось, ошибка передаётся в очередь."""
+    stop_event = threading.Event()
+    updates_queue = queue.Queue()
+
+    with patch(
+            "discovery.create_discovery_socket",
+            side_effect=DiscoveryError("socket error"),
+    ):
+        result = discovery.discover_servers(stop_event, updates_queue)
+
+    assert result == {}
+    assert isinstance(updates_queue.get_nowait(), DiscoveryError)
+
+
+def test_discover_servers_adds_device():
+    """Обнаруженное устройство добавляется и передаётся в очередь GUI."""
+    stop_event = threading.Event()
+    updates_queue = queue.Queue()
+    fake_socket = MagicMock()
+    response = [("192.168.1.10", 8080, "Laptop", 10.0)]
+
+    def collect_once(*args):
+        stop_event.set()
+        return response
+
+    with (
+        patch("discovery.create_discovery_socket", return_value=fake_socket),
+        patch("discovery.send_discovery_request"),
+        patch("discovery.collect_responses", side_effect=collect_once),
+        patch("discovery.time.monotonic", return_value=10.0),
+    ):
+        result = discovery.discover_servers(stop_event, updates_queue)
+
+    expected = {
+        ("192.168.1.10", 8080): {
+            "name": "Laptop",
+            "last_seen": 10.0,
+        },
+    }
+    assert result == expected
+    assert updates_queue.get_nowait() == expected
+    fake_socket.close.assert_called_once_with()
+
+
+def test_discover_servers_stops_and_closes_socket():
+    """При запросе остановки функция завершает работу и закрывает сокет."""
+    stop_event = threading.Event()
+    stop_event.set()
+    fake_socket = MagicMock()
+
+    with patch("discovery.create_discovery_socket", return_value=fake_socket):
+        result = discovery.discover_servers(stop_event)
+
+    assert result == {}
+    fake_socket.close.assert_called_once_with()
