@@ -5,6 +5,7 @@
 """
 
 import json
+import queue
 import socket
 import threading
 import time
@@ -17,7 +18,9 @@ DISCOVERY_PERIOD = 2
 DEVICE_TTL = 6
 MAX_DATAGRAM_SIZE = 1024
 RECV_BUFFER_SIZE = 65535
-RETRY_DELAY = 0.1
+POLL_INTERVAL = 0.1
+
+Servers = dict[tuple[str, int], dict[str, str | float]]
 
 
 def create_discovery_socket() -> socket.socket:
@@ -160,6 +163,90 @@ def parse_discovery_response(data: bytes) -> dict | None:
         return None
 
     return {"name": name, "http_port": http_port}
+
+
+def collect_responses(
+        sock: socket.socket,
+        deadline: float,
+        stop_event: threading.Event,
+) -> list[tuple[str, int, str, float]]:
+    """Собирает корректные ответы до окончания текущего периода.
+
+    Args:
+        sock: UDP-сокет для получения ответов.
+        deadline: Момент времени, когда сбор ответов должен завершиться.
+        stop_event: Событие досрочной остановки обнаружения.
+
+    Returns:
+        Список кортежей ``(ip, http_port, name, last_seen)``.
+    """
+    responses = []
+    while not stop_event.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+
+        try:
+            sock.settimeout(min(remaining, POLL_INTERVAL))
+            data, address = receive_discovery_response(sock)
+        except DiscoveryTimeoutError:
+            continue
+        except (DiscoveryError, OSError):
+            stop_event.wait(min(POLL_INTERVAL, remaining))
+            continue
+
+        response = parse_discovery_response(data)
+        if response is not None:
+            responses.append(
+                (
+                    address[0],
+                    response["http_port"],
+                    response["name"],
+                    time.monotonic(),
+                )
+            )
+
+    return responses
+
+
+def remove_expired(servers: Servers, now: float) -> list[tuple[str, int]]:
+    """Удаляет устаревшие устройства из словаря на месте.
+
+    Args:
+        servers: Словарь устройств: ключ ``(IP, http_port)``,
+            значение — словарь с полями ``name`` и ``last_seen``.
+        now: Текущее значение монотонных часов.
+
+    Returns:
+        Список ключей устройств, удалённых из исходного словаря.
+    """
+    expired_servers = [
+        key
+        for key, info in servers.items()
+        if now - info["last_seen"] > DEVICE_TTL
+    ]
+    for key in expired_servers:
+        del servers[key]
+    return expired_servers
+
+
+def publish_update(
+        updates_queue: queue.Queue | None,
+        servers: Servers,
+) -> None:
+    """Передаёт GUI независимую копию словаря обнаруженных устройств.
+
+    Копируются и внешний словарь, и вложенные словари устройств.
+    Если очередь равна None, функция ничего не делает.
+
+    Args:
+        updates_queue: Очередь для передачи обновлений GUI.
+        servers: Словарь устройств с ключом ``(IP, http_port)`` и
+            значением ``{"name": ..., "last_seen": ...}``.
+    """
+    if updates_queue is not None:
+        snapshot = {key: dict(info) for key, info in servers.items()}
+        updates_queue.put(snapshot)
 
 
 def discover_servers(stop_event: threading.Event) \
