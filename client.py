@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import ipaddress
 import sys
+import time
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urljoin
@@ -16,13 +17,18 @@ from errors import (
     DropletError,
     FileReadError,
     InsufficientStorageError,
+    NoResponseError,
     ProtocolError,
     ServerError,
+    TransferDeclinedError,
     TransferNotFoundError,
 )
 
 CHUNK_SIZE = 64 * 1024
 TIMEOUT = (5, 30)
+POLL_INTERVAL = 1
+DECISION_TIMEOUT = 60
+
 ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
     HTTPStatus.NOT_FOUND: (
         TransferNotFoundError,
@@ -247,6 +253,93 @@ def create_transfer(base_url: str, path: Path, sha256: str) -> str:
     card_url = urljoin(base_url, location)
 
     return card_url
+
+
+def read_status(response: requests.Response) -> str:
+    """Достаёт статус заявки из карточки в теле ответа сервера.
+
+    Args:
+        response: Успешный ответ сервера с карточкой заявки.
+
+    Returns:
+        Статус заявки, например ``"pending"`` или ``"accepted"``.
+
+    Raises:
+        ProtocolError: Если тело не JSON-объект или в нём нет
+            строкового поля ``status``.
+    """
+    message = "сервер прислал некорректную карточку заявки"
+    try:
+        card = response.json()
+    except ValueError as err:
+        raise ProtocolError(message) from err
+
+    if not isinstance(card, dict) or not isinstance(card.get("status"), str):
+        raise ProtocolError(message)
+
+    return card["status"]
+
+
+def cancel_transfer(card_url: str) -> bool:
+    """Отменяет заявку на передачу файла.
+
+    Отправляет ``DELETE`` на адрес заявки. Ошибки сети и ответы
+    с кодом ошибки не пробрасываются.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+
+    Returns:
+        ``True``, если сервер подтвердил отмену, иначе ``False``.
+    """
+    try:
+        response = requests.delete(card_url, timeout=TIMEOUT)
+        check_response(response)
+    except (requests.exceptions.RequestException, ServerError):
+        return False
+    return True
+
+
+def wait_for_decision(card_url: str) -> None:
+    """Ждёт, пока получатель примет или отклонит заявку.
+
+    Статус заявки запрашивается раз в ``POLL_INTERVAL`` секунд.
+    Если за ``DECISION_TIMEOUT`` секунд решения нет, заявка
+    отменяется.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+
+    Raises:
+        TransferDeclinedError: Если получатель отклонил файл.
+        NoResponseError: Если получатель не ответил вовремя.
+        ProtocolError: Если сервер вернул некорректную карточку
+            или статус.
+        ConnectionLostError: Если пропала связь с сервером.
+        TransferNotFoundError: Если заявка не найдена (404).
+        ServerError: Если сервер ответил другой ошибкой.
+    """
+    deadline = time.monotonic() + DECISION_TIMEOUT
+
+    while time.monotonic() < deadline:
+        try:
+            response = requests.get(card_url, timeout=TIMEOUT)
+        except requests.exceptions.RequestException as err:
+            raise ConnectionLostError("разрыв соединения") from err
+        check_response(response)
+        status = read_status(response)
+        if status == "accepted":
+            return
+        if status == "declined":
+            raise TransferDeclinedError("получатель отклонил файл")
+        if status != "pending":
+            raise ProtocolError(f"неожиданный статус заявки: {status}")
+        time.sleep(POLL_INTERVAL)
+
+    cancel_transfer(card_url)
+    raise NoResponseError(f"получатель не ответил за {DECISION_TIMEOUT} с")
 
 
 def main(argv: list[str] | None = None) -> int:
