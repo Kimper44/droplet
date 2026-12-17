@@ -249,78 +249,91 @@ def publish_update(
         updates_queue.put(snapshot)
 
 
-def discover_servers(stop_event: threading.Event) \
-        -> dict[tuple[str, int], dict[str, str | float]]:
-    """Обнаруживает доступные серверы Droplet в локальной сети.
-
-    Отправляет широковещательные UDP-запросы каждые 2 секунды и
-    принимает ответы от серверов в течение 2 секунд после каждого
-    запроса. Проверяет корректность полученных ответов и сохраняет
-    информацию об обнаруженных серверах. Если сервер повторно
-    отвечает, обновляет время последнего получения ответа.
-    Удаляет серверы, от которых не поступало ответов более 6 секунд.
-
-    Обнаружение продолжается до установки события остановки
-    stop_event. После завершения работы UDP-сокет закрывается.
+def merge_responses(
+        servers: Servers,
+        responses: list[tuple[str, int, str, float]],
+) -> bool:
+    """Добавляет ответы в словарь устройств или обновляет их данные.
 
     Args:
-        stop_event (threading.Event): Событие, сигнализирующее
-            о необходимости остановить обнаружение серверов.
+        servers: Текущий словарь устройств, изменяемый на месте.
+        responses: Ответы в формате ``(ip, http_port, name, last_seen)``.
 
     Returns:
-        dict[tuple[str, int], dict[str, str | float]]: Словарь
-            обнаруженных серверов. Ключом является кортеж из IP-адреса
-            и HTTP-порта сервера. Значение содержит название сервера
-            (name) и время последнего получения ответа (last_seen).
-
-    Raises:
-        DiscoveryError: Не удалось создать, настроить или использовать
-            UDP-сокет, либо отправить или получить UDP-данные.
+        True, если устройство добавлено или изменено; иначе False.
     """
-    servers = {}
-    message = create_discovery_message()
-    sock = create_discovery_socket()
-    last_request = 0.0
+    changed = False
+    for host, http_port, name, last_seen in responses:
+        key = (host, http_port)
+        previous = servers.get(key)
+        servers[key] = {"name": name, "last_seen": last_seen}
+        if previous is None or previous["name"] != name:
+            changed = True
+    return changed
+
+
+def discover_servers(
+        stop_event: threading.Event,
+        updates_queue: queue.Queue | None = None,
+        port: int = DISCOVERY_PORT,
+) -> Servers:
+    """Периодически обнаруживает серверы Droplet в локальной сети.
+
+    Отправляет UDP broadcast-запросы каждые ``DISCOVERY_PERIOD`` секунд.
+    Словарь устройств имеет ключ ``(IP-адрес, http_port)`` и значение
+    ``{"name": имя, "last_seen": время последнего ответа}``.
+    Устройства без ответов дольше ``DEVICE_TTL`` секунд удаляются.
+
+    Функция предназначена для фонового потока. В очередь передаются
+    снимки словаря устройств или объекты ``DiscoveryError``. Сокет
+    закрывается при выходе из функции.
+
+    Args:
+        stop_event: Событие, сигнализирующее о необходимости остановки.
+        updates_queue: Необязательная очередь для GUI.
+        port: UDP-порт серверов Droplet, по умолчанию 8001.
+
+    Returns:
+        Последний словарь обнаруженных устройств.
+    """
+    servers: Servers = {}
+
+    try:
+        message = create_discovery_message()
+        sock = create_discovery_socket()
+    except DiscoveryError as err:
+        if updates_queue is not None:
+            updates_queue.put(err)
+        return servers
+
     try:
         while not stop_event.is_set():
-            current_time = time.monotonic()
-
-            if current_time - last_request >= 2:
-                send_discovery_request(sock, message)
-                last_request = current_time
-
-                deadline = time.monotonic() + 2
-
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if stop_event.is_set() or remaining <= 0:
-                        break
-                    sock.settimeout(min(remaining, 0.1))
-
-                    try:
-                        data, address = receive_discovery_response(sock)
-                    except DiscoveryTimeoutError:
-                        continue
-
-                    response = parse_discovery_response(data)
-
-                    if response is not None:
-                        server_key = (address[0], response["http_port"])
-
-                        servers[server_key] = {
-                            "name": response["name"],
-                            "last_seen": time.monotonic()
-                        }
-                if stop_event.is_set():
-                    break
+            try:
+                send_discovery_request(
+                    sock,
+                    message,
+                    (BROADCAST_ADDRESS, port),
+                )
+            except DiscoveryError as err:
+                if updates_queue is not None:
+                    updates_queue.put(err)
+                stop_event.wait(DISCOVERY_PERIOD)
             else:
-                stop_event.wait(0.1)
+                deadline = time.monotonic() + DISCOVERY_PERIOD
+                responses = collect_responses(sock, deadline, stop_event)
+                if merge_responses(servers, responses):
+                    publish_update(updates_queue, servers)
 
-            check_time = time.monotonic()
+            expired_servers = remove_expired(servers, time.monotonic())
+            if expired_servers:
+                publish_update(updates_queue, servers)
 
-            for server_key, server_info in list(servers.items()):
-                if check_time - server_info["last_seen"] > 6:
-                    del servers[server_key]
         return servers
     finally:
-        sock.close()
+        try:
+            sock.close()
+        except OSError as err:
+            if updates_queue is not None:
+                error = DiscoveryError("Не удалось закрыть UDP-сокет")
+                error.__cause__ = err
+                updates_queue.put(error)
