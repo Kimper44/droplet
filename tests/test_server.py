@@ -13,7 +13,12 @@ import pytest
 import requests
 
 import server
-from errors import ChecksumMismatchError, DropletError, ProtocolError
+from errors import (
+    ChecksumMismatchError,
+    DropletError,
+    ProtocolError,
+    TransferConflict,
+)
 from server import Receiver, confirm_offers, create_app
 
 
@@ -642,7 +647,7 @@ class InvalidOffer(ProtocolError):
 
 @pytest.mark.parametrize("error, code", [
     (InvalidOffer("неверная заявка"), 400),
-    (server.TransferConflict("загрузка уже идёт"), 409),
+    (TransferConflict("загрузка уже идёт"), 409),
     (DropletError("другая ошибка"), 500),
 ])
 def test_transfer_error_code(receiver, http, monkeypatch, error, code):
@@ -903,3 +908,14 @@ def test_busy_http_port(capsys):
         with pytest.raises(OSError, match=f"HTTP-порт {port} уже занят"):
             server.run_server(app, host, port, 0, "Ноутбук")
     assert capsys.readouterr().err == ""
+
+
+def test_busy_udp_port():
+    """Проверяет, что в сообщении об ошибке указан занятый UDP-порт."""
+    app = create_app(Receiver())
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as busy:
+        busy.bind(("", 0))
+        port = busy.getsockname()[1]
+        with pytest.raises(OSError) as error:
+            server.run_server(app, "127.0.0.1", 0, port, "Ноутбук")
+    assert str(error.value) == f"UDP-порт {port} уже занят"

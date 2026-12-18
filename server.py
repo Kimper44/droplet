@@ -32,6 +32,7 @@ from errors import (
     DropletError,
     InsufficientStorageError,
     ProtocolError,
+    TransferConflict,
     TransferNotFoundError,
 )
 
@@ -52,10 +53,6 @@ class RequestHandler(WSGIRequestHandler):
     """
 
     timeout = 30
-
-
-class TransferConflict(ProtocolError):
-    """Состояние заявки не позволяет выполнить действие."""
 
 
 def reject_constant(value: str) -> None:
@@ -739,7 +736,13 @@ def run_server(app: Flask, host: str, port: int, udp_port: int,
         raise OSError(message) from error
 
     with http, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.bind(("", udp_port))
+        try:
+            udp.bind(("", udp_port))
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                raise OSError(f"UDP-порт {udp_port} уже занят") from error
+            raise
+
         search = Thread(
             target=answer_discovery,
             args=(udp, name, http.server_port),
