@@ -1,6 +1,7 @@
 """Тесты для модуля client."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 
@@ -421,3 +422,71 @@ def test_wait_for_decision_timeout(sleeps, monkeypatch):
         client.wait_for_decision(CARD_URL)
     methods = [call.request.method for call in responses.calls]
     assert methods == ["GET", "DELETE"]
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        (10, 10),
+        (-1, client.CHUNK_SIZE),
+        (client.CHUNK_SIZE * 2, client.CHUNK_SIZE),
+    ]
+)
+def test_progress_reader_read(requested, expected):
+    data = b"x" * (client.CHUNK_SIZE * 3)
+    calls = []
+    reader = client.ProgressReader(io.BytesIO(data), len(data), calls.append)
+    assert len(reader.read(requested)) == expected
+    assert calls == [expected]
+
+
+def test_progress_reader_end():
+    calls = []
+    reader = client.ProgressReader(io.BytesIO(b""), 0, calls.append)
+    assert reader.read() == b""
+    assert calls == []
+
+
+def test_progress_reader_no_callback():
+    reader = client.ProgressReader(io.BytesIO(b"test"), 4)
+    assert reader.read() == b"test"
+
+
+@responses.activate
+def test_upload_content_ok(sample_file):
+    responses.put(
+        CARD_URL + "/content",
+        status=201,
+        json={"status": "completed"},
+    )
+    calls = []
+    client.upload_content(CARD_URL, sample_file, calls.append)
+    sent = responses.calls[0].request
+    assert sent.headers["Content-Type"] == "application/octet-stream"
+    assert sent.headers["Content-Length"] == "4"
+    assert sent.body == b"test"
+    assert calls == [4]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_class"),
+    [
+        ({"status": 422, "json": {"error": "сумма"}}, ChecksumMismatchError),
+        ({"status": 507, "json": {"error": "диск"}}, InsufficientStorageError),
+        ({"status": 409, "json": {"error": "статус"}}, ServerError),
+        ({"status": 201, "json": {"status": "accepted"}}, ProtocolError),
+        ({"body": requests.exceptions.ConnectionError()}, ConnectionLostError),
+    ]
+)
+@responses.activate
+def test_upload_content_errors(kwargs, error_class, sample_file):
+    responses.put(CARD_URL + "/content", **kwargs)
+    with pytest.raises(error_class):
+        client.upload_content(CARD_URL, sample_file)
+
+
+@responses.activate
+def test_upload_content_missing_file(tmp_path):
+    with pytest.raises(FileReadError):
+        client.upload_content(CARD_URL, tmp_path / "none.txt")
+    assert len(responses.calls) == 0
