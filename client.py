@@ -4,8 +4,11 @@ import argparse
 import hashlib
 import ipaddress
 import sys
+import time
+from collections.abc import Callable
 from http import HTTPStatus
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import urljoin
 
 import requests
@@ -16,13 +19,18 @@ from errors import (
     DropletError,
     FileReadError,
     InsufficientStorageError,
+    NoResponseError,
     ProtocolError,
     ServerError,
+    TransferDeclinedError,
     TransferNotFoundError,
 )
 
 CHUNK_SIZE = 64 * 1024
 TIMEOUT = (5, 30)
+POLL_INTERVAL = 1
+DECISION_TIMEOUT = 60
+
 ERRORS_BY_STATUS: dict[int, tuple[type[ServerError], str]] = {
     HTTPStatus.NOT_FOUND: (
         TransferNotFoundError,
@@ -247,6 +255,200 @@ def create_transfer(base_url: str, path: Path, sha256: str) -> str:
     card_url = urljoin(base_url, location)
 
     return card_url
+
+
+def read_status(response: requests.Response) -> str:
+    """Достаёт статус заявки из карточки в теле ответа сервера.
+
+    Args:
+        response: Успешный ответ сервера с карточкой заявки.
+
+    Returns:
+        Статус заявки, например ``"pending"`` или ``"accepted"``.
+
+    Raises:
+        ProtocolError: Если тело не JSON-объект или в нём нет
+            строкового поля ``status``.
+    """
+    message = "сервер прислал некорректную карточку заявки"
+    try:
+        card = response.json()
+    except ValueError as err:
+        raise ProtocolError(message) from err
+
+    if not isinstance(card, dict) or not isinstance(card.get("status"), str):
+        raise ProtocolError(message)
+
+    return card["status"]
+
+
+def cancel_transfer(card_url: str) -> bool:
+    """Отменяет заявку на передачу файла.
+
+    Отправляет ``DELETE`` на адрес заявки. Ошибки сети и ответы
+    с кодом ошибки не пробрасываются.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+
+    Returns:
+        ``True``, если сервер подтвердил отмену, иначе ``False``.
+    """
+    try:
+        response = requests.delete(card_url, timeout=TIMEOUT)
+        check_response(response)
+    except (requests.exceptions.RequestException, ServerError):
+        return False
+    return True
+
+
+def wait_for_decision(card_url: str) -> None:
+    """Ждёт, пока получатель примет или отклонит заявку.
+
+    Статус заявки запрашивается раз в ``POLL_INTERVAL`` секунд.
+    Если за ``DECISION_TIMEOUT`` секунд решения нет, заявка
+    отменяется.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+
+    Raises:
+        TransferDeclinedError: Если получатель отклонил файл.
+        NoResponseError: Если получатель не ответил вовремя.
+        ProtocolError: Если сервер вернул некорректную карточку
+            или статус.
+        ConnectionLostError: Если пропала связь с сервером.
+        TransferNotFoundError: Если заявка не найдена (404).
+        ServerError: Если сервер ответил другой ошибкой.
+    """
+    deadline = time.monotonic() + DECISION_TIMEOUT
+
+    while time.monotonic() < deadline:
+        try:
+            response = requests.get(card_url, timeout=TIMEOUT)
+        except requests.exceptions.RequestException as err:
+            raise ConnectionLostError("разрыв соединения") from err
+        check_response(response)
+        status = read_status(response)
+        if status == "accepted":
+            return
+        if status == "declined":
+            raise TransferDeclinedError("получатель отклонил файл")
+        if status != "pending":
+            raise ProtocolError(f"неожиданный статус заявки: {status}")
+        time.sleep(POLL_INTERVAL)
+
+    cancel_transfer(card_url)
+    raise NoResponseError(f"получатель не ответил за {DECISION_TIMEOUT} с")
+
+
+class ProgressReader:
+    """Обёртка над файлом для отправки по частям с прогрессом.
+
+    requests читает тело запроса методом ``read`` и берёт
+    ``Content-Length`` из ``len()``, поэтому файл отправляется
+    частями и не загружается в память целиком.
+
+    Attributes:
+        file: Файл, открытый на чтение в двоичном режиме.
+        size: Размер файла в байтах.
+        on_progress: Функция, которой передаётся число байтов,
+            прочитанных за очередной вызов ``read``, или ``None``.
+    """
+
+    def __init__(
+        self,
+        file: BinaryIO,
+        size: int,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> None:
+        """Сохраняет файл, его размер и функцию прогресса.
+
+        Args:
+            file: Файл, открытый на чтение в двоичном режиме.
+            size: Размер файла в байтах.
+            on_progress: Функция для сообщения о прогрессе или ``None``.
+        """
+        self.file = file
+        self.size = size
+        self.on_progress = on_progress
+
+    def __len__(self) -> int:
+        """Возвращает размер файла для заголовка ``Content-Length``.
+
+        Returns:
+            Размер файла в байтах.
+        """
+        return self.size
+
+    def read(self, size: int = -1) -> bytes:
+        """Читает очередную часть файла и сообщает о прогрессе.
+
+        Args:
+            size: Сколько байтов прочитать. Значение меньше нуля или
+                больше ``CHUNK_SIZE`` заменяется на ``CHUNK_SIZE``.
+
+        Returns:
+            Прочитанные байты. Пустая строка байтов означает конец файла.
+        """
+        # read(-1) или слишком большой size прочитали бы весь файл в память,
+        # поэтому за один раз читаем не больше CHUNK_SIZE.
+        if size < 0 or size > CHUNK_SIZE:
+            size = CHUNK_SIZE
+        chunk = self.file.read(size)
+        if chunk and self.on_progress is not None:
+            self.on_progress(len(chunk))
+        return chunk
+
+
+def upload_content(
+    card_url: str,
+    path: Path,
+    on_progress: Callable[[int], None] | None = None,
+) -> None:
+    """Загружает содержимое файла на сервер по принятой заявке.
+
+    Отправляет ``PUT /transfers/<id>/content``. Файл читается
+    частями через ``ProgressReader``, поэтому не загружается
+    в память целиком.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+        path: Путь к отправляемому файлу.
+        on_progress: Функция, которой передаётся число отправленных
+            байтов после каждой части, или ``None``.
+
+    Raises:
+        FileReadError: Если файл не удалось открыть или прочитать.
+        ConnectionLostError: Если сервер недоступен, истёк тайм-аут
+            или соединение оборвалось.
+        ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).
+        InsufficientStorageError: Если у получателя не хватило места (507).
+        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.
+        ProtocolError: Если после загрузки статус не ``completed``.
+    """
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            reader = ProgressReader(f, size, on_progress)
+            response = requests.put(
+                card_url + "/content",
+                data=reader,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=TIMEOUT,
+            )
+    except requests.exceptions.RequestException as err:
+        raise ConnectionLostError("разрыв соединения") from err
+    except OSError as err:
+        raise FileReadError(f"не удалось прочитать файл: {path}") from err
+
+    check_response(response)
+    status = read_status(response)
+    if status != "completed":
+        raise ProtocolError(f"неожиданный статус после загрузки: {status}")
 
 
 def main(argv: list[str] | None = None) -> int:

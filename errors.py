@@ -45,6 +45,10 @@ class InsufficientStorageError(ServerError):
     """На устройстве получателя недостаточно места для файла (код 507)."""
 
 
+class TransferConflict(ProtocolError):
+    """Состояние заявки не позволяет выполнить действие (код 409)."""
+
+
 class DiscoveryError(DropletError):
     """Ошибка при обнаружении устройств в локальной сети."""
 
