@@ -5,8 +5,10 @@ import hashlib
 import ipaddress
 import sys
 import time
+from collections.abc import Callable
 from http import HTTPStatus
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import urljoin
 
 import requests
@@ -340,6 +342,65 @@ def wait_for_decision(card_url: str) -> None:
 
     cancel_transfer(card_url)
     raise NoResponseError(f"получатель не ответил за {DECISION_TIMEOUT} с")
+
+
+class ProgressReader:
+    """Обёртка над файлом для отправки по частям с прогрессом.
+
+    requests читает тело запроса методом ``read`` и берёт
+    ``Content-Length`` из ``len()``, поэтому файл отправляется
+    частями и не загружается в память целиком.
+
+    Attributes:
+        file: Файл, открытый на чтение в двоичном режиме.
+        size: Размер файла в байтах.
+        on_progress: Функция, которой передаётся число байтов,
+            прочитанных за очередной вызов ``read``, или ``None``.
+    """
+
+    def __init__(
+        self,
+        file: BinaryIO,
+        size: int,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> None:
+        """Сохраняет файл, его размер и функцию прогресса.
+
+        Args:
+            file: Файл, открытый на чтение в двоичном режиме.
+            size: Размер файла в байтах.
+            on_progress: Функция для сообщения о прогрессе или ``None``.
+        """
+        self.file = file
+        self.size = size
+        self.on_progress = on_progress
+
+    def __len__(self) -> int:
+        """Возвращает размер файла для заголовка ``Content-Length``.
+
+        Returns:
+            Размер файла в байтах.
+        """
+        return self.size
+
+    def read(self, size: int = -1) -> bytes:
+        """Читает очередную часть файла и сообщает о прогрессе.
+
+        Args:
+            size: Сколько байтов прочитать. Значение меньше нуля или
+                больше ``CHUNK_SIZE`` заменяется на ``CHUNK_SIZE``.
+
+        Returns:
+            Прочитанные байты. Пустая строка байтов означает конец файла.
+        """
+        # read(-1) или слишком большой size прочитали бы весь файл в память,
+        # поэтому за один раз читаем не больше CHUNK_SIZE.
+        if size < 0 or size > CHUNK_SIZE:
+            size = CHUNK_SIZE
+        chunk = self.file.read(size)
+        if chunk and self.on_progress is not None:
+            self.on_progress(len(chunk))
+        return chunk
 
 
 def main(argv: list[str] | None = None) -> int:
