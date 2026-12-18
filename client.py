@@ -403,6 +403,54 @@ class ProgressReader:
         return chunk
 
 
+def upload_content(
+    card_url: str,
+    path: Path,
+    on_progress: Callable[[int], None] | None = None,
+) -> None:
+    """Загружает содержимое файла на сервер по принятой заявке.
+
+    Отправляет ``PUT /transfers/<id>/content``. Файл читается
+    частями через ``ProgressReader``, поэтому не загружается
+    в память целиком.
+
+    Args:
+        card_url: Полный адрес заявки, который вернула
+            ``create_transfer``.
+        path: Путь к отправляемому файлу.
+        on_progress: Функция, которой передаётся число отправленных
+            байтов после каждой части, или ``None``.
+
+    Raises:
+        FileReadError: Если файл не удалось открыть или прочитать.
+        ConnectionLostError: Если сервер недоступен, истёк тайм-аут
+            или соединение оборвалось.
+        ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).
+        InsufficientStorageError: Если у получателя не хватило места (507).
+        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.
+        ProtocolError: Если после загрузки статус не ``completed``.
+    """
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            reader = ProgressReader(f, size, on_progress)
+            response = requests.put(
+                card_url + "/content",
+                data=reader,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=TIMEOUT,
+            )
+    except requests.exceptions.RequestException as err:
+        raise ConnectionLostError("разрыв соединения") from err
+    except OSError as err:
+        raise FileReadError(f"не удалось прочитать файл: {path}") from err
+
+    check_response(response)
+    status = read_status(response)
+    if status != "completed":
+        raise ProtocolError(f"неожиданный статус после загрузки: {status}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Точка входа клиента: проверяет аргументы и готовит файлы к отправке.
 
