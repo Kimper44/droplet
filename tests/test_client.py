@@ -442,7 +442,8 @@ def test_progress_reader_read(requested, expected):
 
 def test_progress_reader_end():
     calls = []
-    client.ProgressReader(io.BytesIO(b""), 0, calls.append)
+    reader = client.ProgressReader(io.BytesIO(b""), 0, calls.append)
+    assert reader.read() == b""
     assert calls == []
 
 
