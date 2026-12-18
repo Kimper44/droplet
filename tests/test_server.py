@@ -2,6 +2,7 @@
 
 import errno
 import json
+import logging
 from hashlib import sha256
 from io import BytesIO
 from queue import Queue
@@ -11,7 +12,7 @@ import pytest
 import requests
 
 import server
-from errors import ProtocolError
+from errors import ChecksumMismatchError, ProtocolError
 from server import Receiver, confirm_offers, create_app
 
 
@@ -208,9 +209,13 @@ def test_upload_requires_consent(delivery):
     receiver, client = delivery
     number = propose(client, b"x")
     assert upload(client, "unknown", b"x").status_code == 404
-    assert upload(client, number, b"x").status_code == 409
+    waiting = upload(client, number, b"x")
+    assert waiting.status_code == 409
+    assert waiting.json["error"] == "получатель ещё не подтвердил передачу"
     receiver.decide(number, accept=False)
-    assert upload(client, number, b"x").status_code == 409
+    declined = upload(client, number, b"x")
+    assert declined.status_code == 409
+    assert declined.json["error"] == "получатель отклонил файл"
     assert list(receiver.folder.iterdir()) == []
 
 
@@ -262,11 +267,12 @@ def test_overlapping_upload(delivery, monkeypatch):
     assert upload(client, number, b"x").status_code == 201
 
 
-def test_client_file_and_local_confirmation(tmp_path):
+def test_client_file_and_local_confirmation(tmp_path, capsys):
     """Сравнивает файл отправителя с копией, которую сохранил сервер.
 
     Args:
         tmp_path: Временная папка для исходного файла и его копии.
+        capsys: Читает вывод консоли получателя.
     """
     source = tmp_path / "билет.txt"
     source.write_text("Билет на поезд\n", encoding="utf-8")
@@ -302,6 +308,9 @@ def test_client_file_and_local_confirmation(tmp_path):
     assert http.get(location).get_json()["status"] == "completed"
     saved = receiver.folder / card.id / source.name
     assert saved.read_bytes() == source.read_bytes()
+    inbox.put(None)
+    confirm_offers(receiver, inbox)
+    assert str(saved) in capsys.readouterr().out
 
 
 def test_console_after_interface_decision(delivery, offer, monkeypatch):
@@ -642,17 +651,19 @@ def test_offer_read_error(delivery):
     assert receiver.pending() == []
 
 
-def test_upload_read_error(delivery):
+@pytest.mark.parametrize("error", [ConnectionResetError(), TimeoutError()])
+def test_upload_read_error(delivery, error):
     """После ошибки чтения посреди файла загрузку можно повторить.
 
     Args:
         delivery: Получатель и тестовый клиент.
+        error: Обрыв связи или истечение времени ожидания.
     """
     receiver, http = delivery
     number = propose(http, b"abc")
     receiver.decide(number, accept=True)
     stream = Mock()
-    stream.read.side_effect = [b"a", ConnectionResetError()]
+    stream.read.side_effect = [b"a", error]
     response = http.put(
         f"/transfers/{number}/content",
         content_type="application/octet-stream",
@@ -688,3 +699,145 @@ def test_conflicting_upload_headers(delivery):
     assert response.json["error"]
     assert receiver.get(number).status == "accepted"
     assert list(receiver.folder.iterdir()) == []
+
+
+def test_save_checked(delivery, tmp_path):
+    """Проверяет запись байтов без HTTP и ошибки размера и суммы.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        tmp_path: Папка для файлов этой проверки.
+    """
+    receiver, http = delivery
+    number = propose(http, b"abc")
+    card = receiver.get(number)
+    path = tmp_path / "верный.bin"
+    server.save_checked(BytesIO(b"abc"), path, card)
+    assert path.read_bytes() == b"abc"
+
+    with pytest.raises(ProtocolError, match="больше байтов"):
+        server.save_checked(BytesIO(b"abcd"), tmp_path / "длинный.bin", card)
+    with pytest.raises(ProtocolError, match="размер файла"):
+        server.save_checked(BytesIO(b"ab"), tmp_path / "короткий.bin", card)
+    with pytest.raises(ChecksumMismatchError):
+        server.save_checked(BytesIO(b"xyz"), tmp_path / "другой.bin", card)
+
+
+@pytest.mark.parametrize("length", ["abc", "-1"])
+def test_invalid_content_length(delivery, length):
+    """Некорректная длина отклоняется до записи файла.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        length: Значение заголовка длины.
+    """
+    receiver, http = delivery
+    number = propose(http, b"x")
+    receiver.decide(number, accept=True)
+    response = http.put(
+        f"/transfers/{number}/content", data=b"x",
+        content_type="application/octet-stream",
+        environ_overrides={"CONTENT_LENGTH": length},
+    )
+    assert response.status_code == 400
+    assert response.json["error"] == "неверный Content-Length"
+    assert receiver.get(number).status == "accepted"
+    assert list(receiver.folder.iterdir()) == []
+
+
+def test_unknown_decision(delivery):
+    """Нельзя принять заявку по неизвестному номеру.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+    """
+    receiver, _ = delivery
+    with pytest.raises(ProtocolError, match="заявка не найдена"):
+        receiver.decide("unknown", accept=True)
+    assert receiver.pending() == []
+
+
+def test_large_chunked_offer(delivery, offer):
+    """Предел в 8 КиБ действует и для заявки без указанного размера тела.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        offer: Заявка, которую дополняем пробелами до 8193 байт.
+    """
+    receiver, http = delivery
+    body = json.dumps(offer).encode().ljust(8193)
+    response = http.post(
+        "/transfers", content_type="application/json",
+        headers={"Transfer-Encoding": "chunked"},
+        environ_overrides={
+            "wsgi.input": BytesIO(body),
+            "wsgi.input_terminated": True,
+        },
+    )
+    assert response.request.content_length is None
+    assert response.status_code == 413
+    assert receiver.pending() == []
+
+
+@pytest.mark.parametrize("option, value", [
+    ("--name", ""), ("--name", "   "), ("--name", "a\tb"),
+    ("--name", "a\nb"), ("--name", "a\u200bb"), ("--name", "я" * 65),
+    ("--port", "-1"), ("--port", "65536"),
+    ("--udp-port", "0"), ("--udp-port", "65536"),
+])
+def test_invalid_server_options(option, value, capsys, monkeypatch):
+    """При ошибке в параметрах сервер объясняет причину и завершает запуск.
+
+    Args:
+        option: Имя параметра командной строки.
+        value: Недопустимое значение.
+        capsys: Читает сообщение об ошибке.
+        monkeypatch: Подменяет запуск сети и консоли.
+    """
+    run = Mock()
+    monkeypatch.setattr(server, "run_server", run)
+    monkeypatch.setattr(server, "Thread", Mock())
+    with pytest.raises(SystemExit) as error:
+        server.main([option, value])
+    assert error.value.code == 2
+    assert option in capsys.readouterr().err.splitlines()[-1]
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["Ноутбук Кирилла", "я" * 64])
+def test_server_options(name, monkeypatch):
+    """Проверяет имя с пробелом, граничную длину и выбор портов.
+
+    Args:
+        name: Допустимое имя устройства.
+        monkeypatch: Подменяет запуск сервера и ввод в терминале.
+    """
+    run = Mock()
+    monkeypatch.setattr(server, "run_server", run)
+    monkeypatch.setattr(server, "Thread", Mock())
+    logger = logging.getLogger("werkzeug")
+    set_level = Mock()
+    monkeypatch.setattr(logger, "setLevel", set_level)
+    server.main(["--name", name, "--port", "0", "--udp-port", "65535"])
+    run.assert_called_once()
+    assert run.call_args.args[1:] == ("0.0.0.0", 0, 65535, name)
+    set_level.assert_called_once_with(logging.WARNING)
+
+
+def test_server_start_error(monkeypatch, capsys):
+    """Проверяет тайм-аут обработчика и сообщение при ошибке запуска.
+
+    Args:
+        monkeypatch: Подменяет создание HTTP-сервера и запуск консоли.
+        capsys: Читает сообщение об ошибке.
+    """
+    start = Mock(side_effect=OSError("порт занят"))
+    monkeypatch.setattr(server, "make_server", start)
+    monkeypatch.setattr(server, "Thread", Mock())
+    monkeypatch.setattr(logging.getLogger("werkzeug"), "setLevel", Mock())
+    with pytest.raises(SystemExit) as error:
+        server.main(["--name", "Ноутбук"])
+    assert error.value.code == 1
+    assert "порт занят" in capsys.readouterr().err
+    handler = start.call_args.kwargs["request_handler"]
+    assert handler.timeout == 30
