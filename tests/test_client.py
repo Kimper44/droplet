@@ -360,11 +360,7 @@ def test_read_status_invalid_body(kwargs):
 
 @responses.activate
 def test_cancel_transfer_ok():
-    responses.delete(
-        CARD_URL,
-        status=200,
-        json={"status": "canceled"},
-    )
+    responses.delete(CARD_URL, status=200, json={"status": "cancelled"})
     assert client.cancel_transfer(CARD_URL) is True
     assert len(responses.calls) == 1
     assert responses.calls[0].request.method == "DELETE"
@@ -398,7 +394,7 @@ def test_wait_for_decision_accepted(sleeps):
     ("kwargs", "error_class"),
     [
         ({"json": {"status": "declined"}}, TransferDeclinedError),
-        ({"json": {"status": "canceled"}}, ProtocolError),
+        ({"json": {"status": "cancelled"}}, ProtocolError),
         ({"json": {"status": "receiving"}}, ProtocolError),
         ({"json": {"status": "completed"}}, ProtocolError),
         ({"json": {"status": "abc"}}, ProtocolError),
