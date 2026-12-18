@@ -138,7 +138,7 @@ def test_parse_discovery_response_ok():
     "data",
     [
         b"not json",
-        b"\\xff",
+        b"\xff",
         b"[]",
         b"x" * (discovery.MAX_DATAGRAM_SIZE + 1),
     ],

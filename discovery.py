@@ -44,8 +44,8 @@ def create_discovery_socket() -> socket.socket:
             except OSError:
                 pass
         raise DiscoveryError(
-            "Не удалось создать или настроить "
-            "UDP-сокет для обнаружения серверов."
+            "не удалось создать или настроить "
+            "UDP-сокет для обнаружения серверов"
         ) from err
 
 
@@ -68,9 +68,9 @@ def create_discovery_message() -> bytes:
 
 
 def send_discovery_request(
-        sock: socket.socket,
-        message: bytes,
-        address: tuple[str, int] = (BROADCAST_ADDRESS, DISCOVERY_PORT),
+    sock: socket.socket,
+    message: bytes,
+    address: tuple[str, int] = (BROADCAST_ADDRESS, DISCOVERY_PORT),
 ) -> None:
     """Отправляет широковещательный UDP-запрос для поиска серверов.
 
@@ -86,12 +86,12 @@ def send_discovery_request(
         sock.sendto(message, address)
     except OSError as err:
         raise DiscoveryError(
-            "Не удалось отправить UDP-запрос для обнаружения серверов."
+            "не удалось отправить UDP-запрос для обнаружения серверов."
         ) from err
 
 
 def receive_discovery_response(
-        sock: socket.socket,
+    sock: socket.socket,
 ) -> tuple[bytes, tuple[str, int]]:
     """Получает одну UDP-датаграмму и адрес её отправителя.
 
@@ -109,15 +109,15 @@ def receive_discovery_response(
         return sock.recvfrom(RECV_BUFFER_SIZE)
     except socket.timeout as err:
         raise DiscoveryTimeoutError(
-            "Не получен UDP-ответ от сервера за отведённое время ожидания."
+            "не получен UDP-ответ от сервера за отведённое время ожидания."
         ) from err
     except OSError as err:
         raise DiscoveryError(
-            "Не удалось получить UDP-ответ при обнаружении серверов."
+            "не удалось получить UDP-ответ при обнаружении серверов."
         ) from err
 
 
-def parse_discovery_response(data: bytes) -> dict | None:
+def parse_discovery_response(data: bytes) -> dict[str, str | int] | None:
     """Проверяет UDP-ответ сервера и извлекает данные устройства.
 
     Пакеты, не соответствующие формату announce протокола Droplet,
@@ -166,11 +166,14 @@ def parse_discovery_response(data: bytes) -> dict | None:
 
 
 def collect_responses(
-        sock: socket.socket,
-        deadline: float,
-        stop_event: threading.Event,
+    sock: socket.socket,
+    deadline: float,
+    stop_event: threading.Event,
 ) -> list[tuple[str, int, str, float]]:
     """Собирает корректные ответы до окончания текущего периода.
+
+    Некорректные пакеты игнорируются. Время последнего ответа
+    last_seen фиксируется с помощью time.monotonic().
 
     Args:
         sock: UDP-сокет для получения ответов.
@@ -209,7 +212,10 @@ def collect_responses(
     return responses
 
 
-def remove_expired(servers: Servers, now: float) -> list[tuple[str, int]]:
+def remove_expired(
+    servers: Servers,
+    now: float | int,
+) -> list[tuple[str, int]]:
     """Удаляет устаревшие устройства из словаря на месте.
 
     Args:
@@ -231,8 +237,8 @@ def remove_expired(servers: Servers, now: float) -> list[tuple[str, int]]:
 
 
 def publish_update(
-        updates_queue: queue.Queue | None,
-        servers: Servers,
+    updates_queue: queue.Queue | None,
+    servers: Servers,
 ) -> None:
     """Передаёт GUI независимую копию словаря обнаруженных устройств.
 
@@ -250,8 +256,8 @@ def publish_update(
 
 
 def merge_responses(
-        servers: Servers,
-        responses: list[tuple[str, int, str, float]],
+    servers: Servers,
+    responses: list[tuple[str, int, str, float]],
 ) -> bool:
     """Добавляет ответы в словарь устройств или обновляет их данные.
 
@@ -273,9 +279,9 @@ def merge_responses(
 
 
 def discover_servers(
-        stop_event: threading.Event,
-        updates_queue: queue.Queue | None = None,
-        port: int = DISCOVERY_PORT,
+    stop_event: threading.Event,
+    updates_queue: queue.Queue | None = None,
+    port: int = DISCOVERY_PORT,
 ) -> Servers:
     """Периодически обнаруживает серверы Droplet в локальной сети.
 
@@ -334,6 +340,6 @@ def discover_servers(
             sock.close()
         except OSError as err:
             if updates_queue is not None:
-                error = DiscoveryError("Не удалось закрыть UDP-сокет")
+                error = DiscoveryError("не удалось закрыть UDP-сокет")
                 error.__cause__ = err
                 updates_queue.put(error)
