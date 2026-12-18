@@ -3,6 +3,7 @@
 import errno
 import json
 import logging
+import socket
 from hashlib import sha256
 from io import BytesIO
 from queue import Queue
@@ -12,7 +13,7 @@ import pytest
 import requests
 
 import server
-from errors import ChecksumMismatchError, ProtocolError
+from errors import ChecksumMismatchError, DropletError, ProtocolError
 from server import Receiver, confirm_offers, create_app
 
 
@@ -831,13 +832,57 @@ def test_server_start_error(monkeypatch, capsys):
         monkeypatch: Подменяет создание HTTP-сервера и запуск консоли.
         capsys: Читает сообщение об ошибке.
     """
-    start = Mock(side_effect=OSError("порт занят"))
+    start = Mock(side_effect=SystemExit(1))
     monkeypatch.setattr(server, "make_server", start)
     monkeypatch.setattr(server, "Thread", Mock())
     monkeypatch.setattr(logging.getLogger("werkzeug"), "setLevel", Mock())
     with pytest.raises(SystemExit) as error:
         server.main(["--name", "Ноутбук"])
     assert error.value.code == 1
-    assert "порт занят" in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "Не удалось запустить сервер" in message
+    assert "HTTP-порт 8000" in message
     handler = start.call_args.kwargs["request_handler"]
     assert handler.timeout == 30
+
+
+def test_busy_http_port(capsys):
+    """Занятый порт вызывает ошибку, которую может обработать интерфейс.
+
+    Args:
+        capsys: Проверяет, что Werkzeug не напечатал свою ошибку.
+    """
+    app = create_app(Receiver())
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        host, port = busy.getsockname()
+        with pytest.raises(OSError, match=f"HTTP-порт {port} уже занят"):
+            server.run_server(app, host, port, 0, "Ноутбук")
+    assert capsys.readouterr().err == ""
+
+
+class InvalidOffer(ProtocolError):
+    """Пример ошибки заявки, которой нет в списке ошибок сервера."""
+
+
+@pytest.mark.parametrize("error, code", [
+    (InvalidOffer("неверная заявка"), 400),
+    (server.TransferConflict("загрузка уже идёт"), 409),
+    (DropletError("другая ошибка"), 500),
+])
+def test_transfer_error_code(delivery, offer, monkeypatch, error, code):
+    """Проверяет выбор кода для разных ошибок и их наследников.
+
+    Args:
+        delivery: Получатель и тестовый клиент.
+        offer: Заявка на передачу файла.
+        monkeypatch: Подменяет создание заявки.
+        error: Исключение, которое возникнет при создании заявки.
+        code: Ожидаемый код ответа.
+    """
+    receiver, http = delivery
+    monkeypatch.setattr(receiver, "offer", Mock(side_effect=error))
+    response = http.post("/transfers", json=offer)
+    assert response.status_code == code
+    assert response.json == {"error": str(error)}

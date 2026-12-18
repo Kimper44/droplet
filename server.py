@@ -8,7 +8,9 @@ import logging
 import shutil
 import socket
 import unicodedata
+from contextlib import redirect_stderr
 from dataclasses import asdict, dataclass, replace
+from io import StringIO
 from pathlib import Path
 from queue import Queue
 from string import hexdigits
@@ -550,14 +552,19 @@ def create_app(receiver: Receiver, inbox: Queue | None = None) -> Flask:
         Returns:
             Сообщение об ошибке и код ответа.
         """
-        codes = {
-            ProtocolError: 400,
-            TransferNotFoundError: 404,
-            TransferConflict: 409,
-            ChecksumMismatchError: 422,
-            InsufficientStorageError: 507,
-        }
-        return {"error": str(error)}, codes.get(type(error), 500)
+        if isinstance(error, TransferConflict):
+            code = 409
+        elif isinstance(error, ProtocolError):
+            code = 400
+        elif isinstance(error, TransferNotFoundError):
+            code = 404
+        elif isinstance(error, ChecksumMismatchError):
+            code = 422
+        elif isinstance(error, InsufficientStorageError):
+            code = 507
+        else:
+            code = 500
+        return {"error": str(error)}, code
 
     # Начало заимствования из Flask, раздел Generic Exception Handlers.
     # https://flask.palletsprojects.com/en/stable/errorhandling/
@@ -680,8 +687,8 @@ def run_server(app: Flask, host: str, port: int, udp_port: int,
                name: str) -> None:
     """Принимает файлы по HTTP и отвечает на запросы поиска по UDP.
 
-    Функция работает до остановки сервера. Из графического интерфейса
-    её можно вызвать в отдельном потоке.
+    Функция работает до остановки сервера. При запуске из окна программы
+    нужно перехватить ``OSError`` в потоке сервера и передать ошибку в окно.
 
     Args:
         app: Приложение, созданное через ``create_app``.
@@ -691,11 +698,22 @@ def run_server(app: Flask, host: str, port: int, udp_port: int,
         name: Имя устройства в списке получателей.
 
     Raises:
-        OSError: Если не удалось открыть сокет.
-        SystemExit: Если Werkzeug не смог запустить HTTP-сервер.
+        OSError: Если не удалось запустить HTTP-сервер или открыть порт UDP.
     """
-    with make_server(host, port, app, threaded=True,
-                     request_handler=RequestHandler) as http:
+    try:
+        # При ошибке запуска Werkzeug печатает сообщение и вызывает sys.exit.
+        with redirect_stderr(StringIO()):
+            http = make_server(
+                host, port, app, threaded=True, request_handler=RequestHandler,
+            )
+    except SystemExit as error:
+        cause = error.__context__
+        message = f"не удалось открыть HTTP-порт {port} на адресе {host}"
+        if isinstance(cause, OSError) and cause.errno == errno.EADDRINUSE:
+            message = f"HTTP-порт {port} уже занят"
+        raise OSError(message) from error
+
+    with http:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.bind(("", udp_port))
             search = Thread(target=answer_discovery,
