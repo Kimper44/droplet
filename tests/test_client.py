@@ -23,6 +23,7 @@ from errors import (
 
 URL = "http://droplet.test/"
 BASE_URL = "http://198.51.100.1:8000"
+CARD_URL = BASE_URL + "/transfers/abc"
 
 
 @pytest.fixture
@@ -284,7 +285,7 @@ def test_create_transfer_ok(sample_file):
         headers={"Location": "/transfers/abc"},
     )
     card_url = client.create_transfer(BASE_URL, sample_file, sha256)
-    assert card_url == BASE_URL + "/transfers/abc"
+    assert card_url == CARD_URL
 
     sent = responses.calls[0].request
     assert json.loads(sent.body) == {
@@ -360,11 +361,11 @@ def test_read_status_invalid_body(kwargs):
 @responses.activate
 def test_cancel_transfer_ok():
     responses.delete(
-        BASE_URL + "/transfers/abc",
+        CARD_URL,
         status=200,
         json={"status": "canceled"},
     )
-    assert client.cancel_transfer(BASE_URL + "/transfers/abc") is True
+    assert client.cancel_transfer(CARD_URL) is True
     assert len(responses.calls) == 1
     assert responses.calls[0].request.method == "DELETE"
 
@@ -380,16 +381,16 @@ def test_cancel_transfer_ok():
 )
 @responses.activate
 def test_cancel_transfer_failed(kwargs):
-    responses.delete(BASE_URL + "/transfers/abc", **kwargs)
-    assert client.cancel_transfer(BASE_URL + "/transfers/abc") is False
+    responses.delete(CARD_URL, **kwargs)
+    assert client.cancel_transfer(CARD_URL) is False
 
 
 @responses.activate
 def test_wait_for_decision_accepted(sleeps):
-    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
-    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
-    responses.get(BASE_URL + "/transfers/abc", json={"status": "accepted"})
-    client.wait_for_decision(BASE_URL + "/transfers/abc")
+    responses.get(CARD_URL, json={"status": "pending"})
+    responses.get(CARD_URL, json={"status": "pending"})
+    responses.get(CARD_URL, json={"status": "accepted"})
+    client.wait_for_decision(CARD_URL)
     assert sleeps == [client.POLL_INTERVAL] * 2
 
 
@@ -398,20 +399,18 @@ def test_wait_for_decision_accepted(sleeps):
     [
         ({"json": {"status": "declined"}}, TransferDeclinedError),
         ({"json": {"status": "canceled"}}, ProtocolError),
+        ({"json": {"status": "receiving"}}, ProtocolError),
         ({"json": {"status": "completed"}}, ProtocolError),
         ({"json": {"status": "abc"}}, ProtocolError),
-        ({"status": 404, "json": {"status": "нет"}}, TransferNotFoundError),
-        (
-                {"body": requests.exceptions.ConnectionError()},
-                ConnectionLostError,
-        )
+        ({"status": 404, "json": {"error": "нет"}}, TransferNotFoundError),
+        ({"body": requests.exceptions.ConnectionError()}, ConnectionLostError),
     ]
 )
 @responses.activate
 def test_wait_for_decision_errors(kwargs, error_class, sleeps):
-    responses.get(BASE_URL + "/transfers/abc", **kwargs)
+    responses.get(CARD_URL, **kwargs)
     with pytest.raises(error_class):
-        client.wait_for_decision(BASE_URL + "/transfers/abc")
+        client.wait_for_decision(CARD_URL)
     methods = [call.request.method for call in responses.calls]
     assert "DELETE" not in methods
 
@@ -420,9 +419,9 @@ def test_wait_for_decision_errors(kwargs, error_class, sleeps):
 def test_wait_for_decision_timeout(sleeps, monkeypatch):
     clock = iter([0, 0, client.DECISION_TIMEOUT + 1])
     monkeypatch.setattr(client.time, "monotonic", lambda: next(clock))
-    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
-    responses.delete(BASE_URL + "/transfers/abc", json={"status": "canceled"})
+    responses.get(CARD_URL, json={"status": "pending"})
+    responses.delete(CARD_URL, json={"status": "cancelled"})
     with pytest.raises(NoResponseError):
-        client.wait_for_decision(BASE_URL + "/transfers/abc")
+        client.wait_for_decision(CARD_URL)
     methods = [call.request.method for call in responses.calls]
     assert methods == ["GET", "DELETE"]
