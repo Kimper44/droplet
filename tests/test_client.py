@@ -14,8 +14,10 @@ from errors import (
     ConnectionLostError,
     FileReadError,
     InsufficientStorageError,
+    NoResponseError,
     ProtocolError,
     ServerError,
+    TransferDeclinedError,
     TransferNotFoundError,
 )
 
@@ -36,6 +38,21 @@ def sample_file(tmp_path):
     file = tmp_path / "file.txt"
     file.write_bytes(b"test")
     return file
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """Подменяет ``time.sleep`` в клиенте, чтобы тесты не ждали.
+
+    Args:
+        monkeypatch: Встроенная фикстура pytest для подмены объектов.
+
+    Returns:
+        Список длительностей пауз, которые запросил клиент.
+    """
+    calls = []
+    monkeypatch.setattr(client.time, "sleep", calls.append)
+    return calls
 
 
 def fake_response(status: int, **kwargs) -> requests.Response:
@@ -316,3 +333,96 @@ def test_create_transfer_missing_file(tmp_path):
     file = tmp_path / "none.txt"
     with pytest.raises(FileReadError):
         client.create_transfer(BASE_URL, file, "0" * 64)
+
+
+def test_read_status_ok():
+    response = fake_response(200, json={"status": "accepted"})
+    assert client.read_status(response) == "accepted"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"body": "<html>"},
+        {"body": ""},
+        {"json": [1, 2]},
+        {"json": {}},
+        {"json": {"status": 5}},
+        {"json": {"status": None}},
+    ]
+)
+def test_read_status_invalid_body(kwargs):
+    response = fake_response(200, **kwargs)
+    with pytest.raises(ProtocolError):
+        client.read_status(response)
+
+
+@responses.activate
+def test_cancel_transfer_ok():
+    responses.delete(
+        BASE_URL + "/transfers/abc",
+        status=200,
+        json={"status": "canceled"},
+    )
+    assert client.cancel_transfer(BASE_URL + "/transfers/abc") is True
+    assert len(responses.calls) == 1
+    assert responses.calls[0].request.method == "DELETE"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"status": 404, "json": {"error": "ошибка"}},
+        {"status": 409, "json": {"error": "ошибка"}},
+        {"body": requests.exceptions.ConnectionError()},
+        {"body": requests.exceptions.ReadTimeout()},
+    ]
+)
+@responses.activate
+def test_cancel_transfer_failed(kwargs):
+    responses.delete(BASE_URL + "/transfers/abc", **kwargs)
+    assert client.cancel_transfer(BASE_URL + "/transfers/abc") is False
+
+
+@responses.activate
+def test_wait_for_decision_accepted(sleeps):
+    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
+    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
+    responses.get(BASE_URL + "/transfers/abc", json={"status": "accepted"})
+    client.wait_for_decision(BASE_URL + "/transfers/abc")
+    assert sleeps == [client.POLL_INTERVAL] * 2
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_class"),
+    [
+        ({"json": {"status": "declined"}}, TransferDeclinedError),
+        ({"json": {"status": "canceled"}}, ProtocolError),
+        ({"json": {"status": "completed"}}, ProtocolError),
+        ({"json": {"status": "abc"}}, ProtocolError),
+        ({"status": 404, "json": {"status": "нет"}}, TransferNotFoundError),
+        (
+                {"body": requests.exceptions.ConnectionError()},
+                ConnectionLostError,
+        )
+    ]
+)
+@responses.activate
+def test_wait_for_decision_errors(kwargs, error_class, sleeps):
+    responses.get(BASE_URL + "/transfers/abc", **kwargs)
+    with pytest.raises(error_class):
+        client.wait_for_decision(BASE_URL + "/transfers/abc")
+    methods = [call.request.method for call in responses.calls]
+    assert "DELETE" not in methods
+
+
+@responses.activate
+def test_wait_for_decision_timeout(sleeps, monkeypatch):
+    clock = iter([0, 0, client.DECISION_TIMEOUT + 1])
+    monkeypatch.setattr(client.time, "monotonic", lambda: next(clock))
+    responses.get(BASE_URL + "/transfers/abc", json={"status": "pending"})
+    responses.delete(BASE_URL + "/transfers/abc", json={"status": "canceled"})
+    with pytest.raises(NoResponseError):
+        client.wait_for_decision(BASE_URL + "/transfers/abc")
+    methods = [call.request.method for call in responses.calls]
+    assert methods == ["GET", "DELETE"]
