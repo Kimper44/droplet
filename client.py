@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import ipaddress
 import sys
+import threading
 import time
 from collections.abc import Callable
 from http import HTTPStatus
@@ -22,6 +23,7 @@ from errors import (
     NoResponseError,
     ProtocolError,
     ServerError,
+    TransferCancelledError,
     TransferDeclinedError,
     TransferNotFoundError,
 )
@@ -303,7 +305,10 @@ def cancel_transfer(card_url: str) -> bool:
     return True
 
 
-def wait_for_decision(card_url: str) -> None:
+def wait_for_decision(
+    card_url: str,
+    cancel_event: threading.Event | None = None
+) -> None:
     """Ждёт, пока получатель примет или отклонит заявку.
 
     Статус заявки запрашивается раз в ``POLL_INTERVAL`` секунд.
@@ -313,8 +318,11 @@ def wait_for_decision(card_url: str) -> None:
     Args:
         card_url: Полный адрес заявки, который вернула
             ``create_transfer``.
+        cancel_event: Событие отмены или ``None``.
+            Проверяется перед каждым запросом статуса.
 
     Raises:
+        TransferCancelledError: Если отправку отменили во время ожидания.
         TransferDeclinedError: Если получатель отклонил файл.
         NoResponseError: Если получатель не ответил вовремя.
         ProtocolError: Если сервер вернул некорректную карточку
@@ -326,6 +334,7 @@ def wait_for_decision(card_url: str) -> None:
     deadline = time.monotonic() + DECISION_TIMEOUT
 
     while time.monotonic() < deadline:
+        check_cancelled(cancel_event)
         try:
             response = requests.get(card_url, timeout=TIMEOUT)
         except requests.exceptions.RequestException as err:
@@ -449,6 +458,40 @@ def upload_content(
     status = read_status(response)
     if status != "completed":
         raise ProtocolError(f"неожиданный статус после загрузки: {status}")
+
+
+def check_cancelled(cancel_event: threading.Event | None) -> None:
+    """Проверяет, не отменена ли отправка.
+
+    Args:
+        cancel_event: Событие отмены или ``None``, если отменять
+            отправку некому.
+
+    Raises:
+        TransferCancelledError: Если событие отмены установлено.
+    """
+    if cancel_event is not None and cancel_event.is_set():
+        raise TransferCancelledError("отправка отменена")
+
+
+def start_stage(
+    text: str,
+    on_stage: Callable[[str], None] | None,
+    cancel_event: threading.Event | None,
+) -> None:
+    """Проверяет отмену и сообщает о начале этапа отправки.
+
+    Args:
+        text: Подпись этапа для пользователя.
+        on_stage: Функция, которой передаётся подпись этапа, или ``None``.
+        cancel_event: Событие отмены или ``None``.
+
+    Raises:
+        TransferCancelledError: Если отправку отменили.
+    """
+    check_cancelled(cancel_event)
+    if on_stage is not None:
+        on_stage(text)
 
 
 def main(argv: list[str] | None = None) -> int:
