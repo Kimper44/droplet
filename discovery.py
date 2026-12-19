@@ -86,7 +86,7 @@ def send_discovery_request(
         sock.sendto(message, address)
     except OSError as err:
         raise DiscoveryError(
-            "не удалось отправить UDP-запрос для обнаружения серверов."
+            "не удалось отправить UDP-запрос для обнаружения серверов"
         ) from err
 
 
@@ -109,11 +109,11 @@ def receive_discovery_response(
         return sock.recvfrom(RECV_BUFFER_SIZE)
     except socket.timeout as err:
         raise DiscoveryTimeoutError(
-            "не получен UDP-ответ от сервера за отведённое время ожидания."
+            "не получен UDP-ответ от сервера за отведённое время ожидания"
         ) from err
     except OSError as err:
         raise DiscoveryError(
-            "не удалось получить UDP-ответ при обнаружении серверов."
+            "не удалось получить UDP-ответ при обнаружении серверов"
         ) from err
 
 
