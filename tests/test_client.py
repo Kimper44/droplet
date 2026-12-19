@@ -253,9 +253,7 @@ def test_main_one_file_failed(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "send_with_progress", fake_send)
 
-    code = client.main(
-        ["bad.txt", "good.txt", "--to", "198.51.100.50:8000"]
-    )
+    code = client.main(["bad.txt", "good.txt", "--to", "198.51.100.50:8000"])
     captured = capsys.readouterr()
     assert code == 1
     assert "Ошибка: получатель отклонил файл" in captured.err
