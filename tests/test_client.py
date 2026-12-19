@@ -89,7 +89,7 @@ def mock_offer(status: str) -> None:
         BASE_URL + "/transfers",
         status=201,
         json={},
-        headers={"Location": "transfers/abc"},
+        headers={"Location": "/transfers/abc"},
     )
     responses.get(CARD_URL, json={"status": status})
 
@@ -519,7 +519,7 @@ def test_upload_content_missing_file(tmp_path):
 
 
 @pytest.mark.parametrize("cancel_event", [None, threading.Event()])
-def test_check_canceled_not_set(cancel_event):
+def test_check_cancelled_not_set(cancel_event):
     client.check_cancelled(cancel_event)
 
 
@@ -553,13 +553,15 @@ def test_send_file_ok(sample_file, sleeps):
         status=201,
         json={"status": "completed"},
     )
+
     stages, progress = [], []
     client.send_file(
         BASE_URL,
         sample_file,
         on_progress=progress.append,
-        on_stage=stages.append
+        on_stage=stages.append,
     )
+
     assert stages == [
         "Вычисление SHA-256…",
         "Создание заявки…",
@@ -659,6 +661,7 @@ def test_send_file_keyboard_interrupt(sample_file, sleeps, monkeypatch):
 
     def interrupted_upload(*args):
         raise KeyboardInterrupt()
+
     monkeypatch.setattr(client, "upload_content", interrupted_upload)
 
     with pytest.raises(KeyboardInterrupt):
