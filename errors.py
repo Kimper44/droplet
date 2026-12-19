@@ -51,3 +51,11 @@ class InsufficientStorageError(ServerError):
 
 class TransferConflict(ProtocolError):
     """Состояние заявки не позволяет выполнить действие (код 409)."""
+
+
+class DiscoveryError(DropletError):
+    """Ошибка при обнаружении устройств в локальной сети."""
+
+
+class DiscoveryTimeoutError(DiscoveryError):
+    """Не удалось получить ответ за время ожидания."""
