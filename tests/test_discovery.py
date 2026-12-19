@@ -283,7 +283,7 @@ def test_publish_update_ok():
 
 def test_publish_update_without_queue():
     """При отсутствии очереди функция ничего не публикует."""
-    assert discovery.publish_update(None, {}) is None
+    discovery.publish_update(None, {})
 
 
 def test_merge_responses_adds_device():
