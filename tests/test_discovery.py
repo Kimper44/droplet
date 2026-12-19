@@ -12,8 +12,6 @@ import discovery
 from errors import DiscoveryError, DiscoveryTimeoutError
 
 
-# create_discovery_socket
-
 def test_create_discovery_socket_ok():
     """Проверяет создание IPv4 UDP-сокета с разрешённым broadcast."""
     sock = discovery.create_discovery_socket()
@@ -32,8 +30,6 @@ def test_create_discovery_socket_error():
         with pytest.raises(DiscoveryError):
             discovery.create_discovery_socket()
 
-
-# create_discovery_message
 
 def test_create_discovery_message_ok():
     """Проверяет формат и обязательные поля запроса."""
@@ -56,8 +52,6 @@ def test_create_discovery_message_error():
     assert isinstance(exc_info.value.__cause__, TypeError)
 
 
-# send_discovery_request
-
 def test_send_discovery_request_ok():
     """Проверяет отправку запроса на стандартный broadcast-адрес."""
     sock = MagicMock()
@@ -79,8 +73,6 @@ def test_send_discovery_request_error():
     with pytest.raises(DiscoveryError):
         discovery.send_discovery_request(sock, b"test message")
 
-
-# receive_discovery_response
 
 def test_receive_discovery_response_ok():
     """Проверяет получение данных и адреса отправителя."""
@@ -111,8 +103,6 @@ def test_receive_discovery_response_error():
     with pytest.raises(DiscoveryError):
         discovery.receive_discovery_response(sock)
 
-
-# parse_discovery_response
 
 def valid_response(**changes):
     """Создаёт корректный ответ сервера с возможностью изменить поля."""
@@ -167,8 +157,6 @@ def test_parse_discovery_response_invalid_fields(changes):
     result = discovery.parse_discovery_response(valid_response(**changes))
     assert result is None
 
-
-# collect_responses
 
 def test_collect_responses_ok():
     """Собирает корректный ответ и возвращает данные устройства."""
@@ -238,8 +226,6 @@ def test_collect_responses_stops_when_event_is_set():
     assert result == []
 
 
-# remove_expired
-
 def test_remove_expired_ok():
     """Удаляет устройство, не отвечавшее дольше DEVICE_TTL."""
     servers = {
@@ -275,8 +261,6 @@ def test_remove_expired_nothing_expired():
     assert ("192.168.1.10", 8080) in servers
 
 
-# publish_update
-
 def test_publish_update_ok():
     """Передаёт в очередь независимую копию словаря устройств."""
     updates_queue = queue.Queue()
@@ -301,8 +285,6 @@ def test_publish_update_without_queue():
     """При отсутствии очереди функция ничего не публикует."""
     assert discovery.publish_update(None, {}) is None
 
-
-# merge_responses
 
 def test_merge_responses_adds_device():
     """Добавляет новое устройство и сообщает об изменении."""
@@ -335,8 +317,6 @@ def test_merge_responses_same_name_only_updates_last_seen():
     assert changed is False
     assert servers[("192.168.1.10", 8080)]["last_seen"] == 10.0
 
-
-# discover_servers
 
 def test_discover_servers_socket_error():
     """Если сокет создать не удалось, ошибка передаётся в очередь."""
