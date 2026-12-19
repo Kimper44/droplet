@@ -59,3 +59,7 @@ class DiscoveryError(DropletError):
 
 class DiscoveryTimeoutError(DiscoveryError):
     """Не удалось получить ответ за время ожидания."""
+
+
+class ReceiveError(DropletError):
+    """Не удалось запустить приём файлов на этом устройстве."""
