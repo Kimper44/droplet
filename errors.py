@@ -25,6 +25,10 @@ class NoResponseError(DropletError):
     """Получатель не принял решение по заявке за отведённое время."""
 
 
+class TransferCancelledError(DropletError):
+    """Отправитель отменил передачу файла до её завершения."""
+
+
 class ServerError(DropletError):
     """Сервер ответил кодом ошибки 4xx или 5xx.
 
