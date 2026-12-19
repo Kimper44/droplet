@@ -4,6 +4,7 @@ import errno
 import json
 import logging
 import socket
+import sys
 from hashlib import sha256
 from io import BytesIO
 from queue import Queue
@@ -11,6 +12,7 @@ from unittest.mock import ANY, Mock, call
 
 import pytest
 import requests
+from werkzeug.serving import BaseWSGIServer
 
 import server
 from errors import (
@@ -894,14 +896,28 @@ def test_server_start_error(monkeypatch, capsys):
     assert handler.timeout == 30
 
 
-def test_busy_http_port(capsys):
+def test_busy_http_port(capsys, monkeypatch):
     """Занятый порт вызывает ошибку, которую может обработать интерфейс.
+
+    В Windows с SO_REUSEADDR второй сокет может получить отказ в доступе
+    вместо ошибки занятого порта.
 
     Args:
         capsys: Проверяет, что Werkzeug не напечатал свою ошибку.
+        monkeypatch: Временно отключает SO_REUSEADDR у Werkzeug в Windows.
     """
     app = create_app(Receiver())
+    if sys.platform == "win32":
+        monkeypatch.setattr(BaseWSGIServer, "allow_reuse_address", False)
+
     with socket.socket() as busy:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            busy.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_EXCLUSIVEADDRUSE,
+                1,
+            )
+
         busy.bind(("127.0.0.1", 0))
         busy.listen()
         host, port = busy.getsockname()
