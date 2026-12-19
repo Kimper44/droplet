@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from errors import (
     NoResponseError,
     ProtocolError,
     ServerError,
+    TransferCancelledError,
     TransferDeclinedError,
     TransferNotFoundError,
 )
@@ -75,6 +77,21 @@ def fake_response(status: int, **kwargs) -> requests.Response:
     with responses.RequestsMock() as mock:
         mock.get(URL, status=status, **kwargs)
         return requests.get(URL)
+
+
+def mock_offer(status: str) -> None:
+    """Регистрирует ответы на создание заявки и запрос её статуса.
+
+    Args:
+        status: Статус, который вернёт ``GET`` заявки.
+    """
+    responses.post(
+        BASE_URL + "/transfers",
+        status=201,
+        json={},
+        headers={"Location": "transfers/abc"},
+    )
+    responses.get(CARD_URL, json={"status": status})
 
 
 @pytest.mark.parametrize(
@@ -424,6 +441,15 @@ def test_wait_for_decision_timeout(sleeps, monkeypatch):
     assert methods == ["GET", "DELETE"]
 
 
+@responses.activate
+def test_wait_for_decision_cancelled(sleeps):
+    event = threading.Event()
+    event.set()
+    with pytest.raises(TransferCancelledError):
+        client.wait_for_decision(CARD_URL, event)
+    assert len(responses.calls) == 0
+
+
 @pytest.mark.parametrize(
     ("requested", "expected"),
     [
@@ -490,3 +516,152 @@ def test_upload_content_missing_file(tmp_path):
     with pytest.raises(FileReadError):
         client.upload_content(CARD_URL, tmp_path / "none.txt")
     assert len(responses.calls) == 0
+
+
+@pytest.mark.parametrize("cancel_event", [None, threading.Event()])
+def test_check_canceled_not_set(cancel_event):
+    client.check_cancelled(cancel_event)
+
+
+def test_check_cancelled_set():
+    event = threading.Event()
+    event.set()
+    with pytest.raises(TransferCancelledError):
+        client.check_cancelled(event)
+
+
+def test_start_stage_ok():
+    stages = []
+    client.start_stage("Этап…", stages.append, None)
+    assert stages == ["Этап…"]
+
+
+def test_start_stage_cancelled():
+    stages = []
+    event = threading.Event()
+    event.set()
+    with pytest.raises(TransferCancelledError):
+        client.start_stage("Этап…", stages.append, event)
+    assert stages == []
+
+
+@responses.activate
+def test_send_file_ok(sample_file, sleeps):
+    mock_offer("accepted")
+    responses.put(
+        CARD_URL + "/content",
+        status=201,
+        json={"status": "completed"},
+    )
+    stages, progress = [], []
+    client.send_file(
+        BASE_URL,
+        sample_file,
+        on_progress=progress.append,
+        on_stage=stages.append
+    )
+    assert stages == [
+        "Вычисление SHA-256…",
+        "Создание заявки…",
+        "Ожидание решения получателя…",
+        "Отправка…",
+    ]
+    assert progress == [4]
+    methods = [call.request.method for call in responses.calls]
+    assert methods == ["POST", "GET", "PUT"]
+
+
+@responses.activate
+def test_send_file_cancelled_before_start(sample_file):
+    event = threading.Event()
+    event.set()
+    with pytest.raises(TransferCancelledError):
+        client.send_file(BASE_URL, sample_file, cancel_event=event)
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_send_file_cancelled_during_upload(sample_file, sleeps):
+    mock_offer("accepted")
+    responses.put(
+        CARD_URL + "/content",
+        status=201,
+        json={"status": "completed"},
+    )
+    responses.delete(CARD_URL, status=200, json={"status": "cancelled"})
+    event = threading.Event()
+
+    def cancel_on_upload(text):
+        if text == "Отправка…":
+            event.set()
+
+    with pytest.raises(TransferCancelledError):
+        client.send_file(
+            BASE_URL,
+            sample_file,
+            cancel_event=event,
+            on_stage=cancel_on_upload,
+        )
+    methods = [call.request.method for call in responses.calls]
+    assert methods == ["POST", "GET", "DELETE"]
+
+
+@responses.activate
+def test_send_file_declined(sample_file, sleeps):
+    mock_offer("declined")
+    with pytest.raises(TransferDeclinedError):
+        client.send_file(BASE_URL, sample_file)
+    methods = [call.request.method for call in responses.calls]
+    assert "DELETE" not in methods
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_class"),
+    [
+        ({"status": 422, "json": {"error": "сумма"}}, ChecksumMismatchError),
+        ({"status": 507, "json": {"error": "диск"}}, InsufficientStorageError),
+        ({"body": requests.exceptions.ConnectionError()}, ConnectionLostError),
+    ]
+)
+@responses.activate
+def test_send_file_failed(kwargs, error_class, sample_file, sleeps):
+    mock_offer("accepted")
+    responses.put(CARD_URL + "/content", **kwargs)
+    responses.delete(CARD_URL, status=200, json={"status": "cancelled"})
+    with pytest.raises(error_class):
+        client.send_file(BASE_URL, sample_file)
+    methods = [call.request.method for call in responses.calls]
+    assert methods[-1] == "DELETE"
+    assert sleeps == []
+
+
+@responses.activate
+def test_send_file_cancel_retry(sample_file, sleeps):
+    mock_offer("accepted")
+    responses.put(
+        CARD_URL + "/content",
+        status=422,
+        json={"error": "сумма"},
+    )
+    responses.delete(CARD_URL, status=409, json={"error": "receiving"})
+    responses.delete(CARD_URL, status=200, json={"status": "cancelled"})
+    with pytest.raises(ChecksumMismatchError):
+        client.send_file(BASE_URL, sample_file)
+    methods = [call.request.method for call in responses.calls]
+    assert methods == ["POST", "GET", "PUT", "DELETE", "DELETE"]
+    assert sleeps == [client.POLL_INTERVAL]
+
+
+@responses.activate
+def test_send_file_keyboard_interrupt(sample_file, sleeps, monkeypatch):
+    mock_offer("accepted")
+    responses.delete(CARD_URL, status=200, json={"status": "cancelled"})
+
+    def interrupted_upload(*args):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(client, "upload_content", interrupted_upload)
+
+    with pytest.raises(KeyboardInterrupt):
+        client.send_file(BASE_URL, sample_file)
+    methods = [call.request.method for call in responses.calls]
+    assert methods == ["POST", "GET", "DELETE"]
