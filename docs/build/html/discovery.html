@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Обнаружение устройств (discovery.py) &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+    <script src="_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="genindex.html" />
+    <link rel="search" title="Поиск" href="search.html" />
+    <link rel="next" title="Графический интерфейс (gui.py)" href="gui.html" />
+    <link rel="prev" title="Сервер: приём файлов (server.py)" href="server.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="module-discovery">
+<span id="discovery-py"></span><h1>Обнаружение устройств (discovery.py)<a class="headerlink" href="#module-discovery" title="Ссылка на этот заголовок">¶</a></h1>
+<p>Модуль обнаружения серверов Droplet в локальной сети.</p>
+<p>Модуль отвечает за поиск доступных серверов с помощью UDP broadcast,
+обработку ответов и отслеживание доступности обнаруженных устройств.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.create_discovery_socket">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">create_discovery_socket</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">socket</span></span></span><a class="reference internal" href="_modules/discovery.html#create_discovery_socket"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.create_discovery_socket" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт и настраивает UDP-сокет для обнаружения серверов.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Результат<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Настроенный UDP-сокет с разрешённой отправкой broadcast-пакетов.</p>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="errors.html#errors.DiscoveryError" title="errors.DiscoveryError"><strong>DiscoveryError</strong></a> – Не удалось создать или настроить UDP-сокет.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.create_discovery_message">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">create_discovery_message</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bytes</span></span></span><a class="reference internal" href="_modules/discovery.html#create_discovery_message"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.create_discovery_message" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт UDP-запрос для обнаружения серверов Droplet.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Результат<span class="colon">:</span></dt>
+<dd class="field-odd"><p>JSON-запрос в кодировке UTF-8, готовый к отправке через UDP.</p>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="errors.html#errors.DiscoveryError" title="errors.DiscoveryError"><strong>DiscoveryError</strong></a> – Не удалось сформировать UDP-запрос.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.send_discovery_request">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">send_discovery_request</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sock</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">socket</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">message</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">address</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">('255.255.255.255',</span> <span class="pre">8001)</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/discovery.html#send_discovery_request"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.send_discovery_request" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отправляет широковещательный UDP-запрос для поиска серверов.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sock</strong> – Настроенный UDP-сокет.</p></li>
+<li><p><strong>message</strong> – Запрос в формате JSON UTF-8.</p></li>
+<li><p><strong>address</strong> – Адрес и UDP-порт назначения.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="errors.html#errors.DiscoveryError" title="errors.DiscoveryError"><strong>DiscoveryError</strong></a> – Не удалось отправить UDP-запрос.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.receive_discovery_response">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">receive_discovery_response</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sock</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">socket</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">bytes</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/discovery.html#receive_discovery_response"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.receive_discovery_response" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Получает одну UDP-датаграмму и адрес её отправителя.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>sock</strong> – UDP-сокет с предварительно установленным тайм-аутом.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Кортеж из полученных байтов и адреса отправителя (IP, UDP-порт).</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.DiscoveryTimeoutError" title="errors.DiscoveryTimeoutError"><strong>DiscoveryTimeoutError</strong></a> – За время ожидания UDP-ответ не получен.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.DiscoveryError" title="errors.DiscoveryError"><strong>DiscoveryError</strong></a> – Произошла ошибка при получении UDP-датаграммы.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.parse_discovery_response">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">parse_discovery_response</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="reference internal" href="_modules/discovery.html#parse_discovery_response"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.parse_discovery_response" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет UDP-ответ сервера и извлекает данные устройства.</p>
+<p>Пакеты, не соответствующие формату announce протокола Droplet,
+включая датаграммы размером более 1024 байт, игнорируются.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>data</strong> – Полученная UDP-датаграмма.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Словарь с полями <code class="docutils literal notranslate"><span class="pre">name</span></code> и <code class="docutils literal notranslate"><span class="pre">http_port</span></code> либо <code class="docutils literal notranslate"><span class="pre">None</span></code>,
+если пакет необходимо игнорировать.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.collect_responses">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">collect_responses</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sock</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">socket</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">deadline</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stop_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/discovery.html#collect_responses"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.collect_responses" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Собирает корректные ответы до окончания текущего периода.</p>
+<p>Некорректные пакеты игнорируются. Время последнего ответа
+last_seen фиксируется с помощью time.monotonic().</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sock</strong> – UDP-сокет для получения ответов.</p></li>
+<li><p><strong>deadline</strong> – Момент времени, когда сбор ответов должен завершиться.</p></li>
+<li><p><strong>stop_event</strong> – Событие досрочной остановки обнаружения.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Список кортежей <code class="docutils literal notranslate"><span class="pre">(ip,</span> <span class="pre">http_port,</span> <span class="pre">name,</span> <span class="pre">last_seen)</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.remove_expired">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">remove_expired</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">servers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/discovery.html#remove_expired"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.remove_expired" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Удаляет устаревшие устройства из словаря на месте.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>servers</strong> – Словарь устройств: ключ <code class="docutils literal notranslate"><span class="pre">(IP,</span> <span class="pre">http_port)</span></code>,
+значение — словарь с полями <code class="docutils literal notranslate"><span class="pre">name</span></code> и <code class="docutils literal notranslate"><span class="pre">last_seen</span></code>.</p></li>
+<li><p><strong>now</strong> – Текущее значение монотонных часов.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Список ключей устройств, удалённых из исходного словаря.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.publish_update">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">publish_update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">updates_queue</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">servers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/discovery.html#publish_update"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.publish_update" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Передаёт GUI независимую копию словаря обнаруженных устройств.</p>
+<p>Копируются и внешний словарь, и вложенные словари устройств.
+Если очередь равна None, функция ничего не делает.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>updates_queue</strong> – Очередь для передачи обновлений GUI.</p></li>
+<li><p><strong>servers</strong> – Словарь устройств с ключом <code class="docutils literal notranslate"><span class="pre">(IP,</span> <span class="pre">http_port)</span></code> и
+значением <code class="docutils literal notranslate"><span class="pre">{&quot;name&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;last_seen&quot;:</span> <span class="pre">...}</span></code>.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.merge_responses">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">merge_responses</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">servers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">responses</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="reference internal" href="_modules/discovery.html#merge_responses"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.merge_responses" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Добавляет ответы в словарь устройств или обновляет их данные.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>servers</strong> – Текущий словарь устройств, изменяемый на месте.</p></li>
+<li><p><strong>responses</strong> – Ответы в формате <code class="docutils literal notranslate"><span class="pre">(ip,</span> <span class="pre">http_port,</span> <span class="pre">name,</span> <span class="pre">last_seen)</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>True, если устройство добавлено или изменено; иначе False.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="discovery.discover_servers">
+<span class="sig-prename descclassname"><span class="pre">discovery.</span></span><span class="sig-name descname"><span class="pre">discover_servers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">stop_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">updates_queue</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">8001</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/discovery.html#discover_servers"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#discovery.discover_servers" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Периодически обнаруживает серверы Droplet в локальной сети.</p>
+<p>Отправляет UDP broadcast-запросы каждые <code class="docutils literal notranslate"><span class="pre">DISCOVERY_PERIOD</span></code> секунд.
+Словарь устройств имеет ключ <code class="docutils literal notranslate"><span class="pre">(IP-адрес,</span> <span class="pre">http_port)</span></code> и значение
+<code class="docutils literal notranslate"><span class="pre">{&quot;name&quot;:</span> <span class="pre">имя,</span> <span class="pre">&quot;last_seen&quot;:</span> <span class="pre">время</span> <span class="pre">последнего</span> <span class="pre">ответа}</span></code>.
+Устройства без ответов дольше <code class="docutils literal notranslate"><span class="pre">DEVICE_TTL</span></code> секунд удаляются.</p>
+<p>Функция предназначена для фонового потока. В очередь передаются
+снимки словаря устройств или объекты <code class="docutils literal notranslate"><span class="pre">DiscoveryError</span></code>. Сокет
+закрывается при выходе из функции.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>stop_event</strong> – Событие, сигнализирующее о необходимости остановки.</p></li>
+<li><p><strong>updates_queue</strong> – Необязательная очередь для GUI.</p></li>
+<li><p><strong>port</strong> – UDP-порт серверов Droplet, по умолчанию 8001.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Последний словарь обнаруженных устройств.</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Обнаружение устройств (discovery.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.create_discovery_socket"><code class="docutils literal notranslate"><span class="pre">create_discovery_socket()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.create_discovery_message"><code class="docutils literal notranslate"><span class="pre">create_discovery_message()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.send_discovery_request"><code class="docutils literal notranslate"><span class="pre">send_discovery_request()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.receive_discovery_response"><code class="docutils literal notranslate"><span class="pre">receive_discovery_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.parse_discovery_response"><code class="docutils literal notranslate"><span class="pre">parse_discovery_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.collect_responses"><code class="docutils literal notranslate"><span class="pre">collect_responses()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.remove_expired"><code class="docutils literal notranslate"><span class="pre">remove_expired()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.publish_update"><code class="docutils literal notranslate"><span class="pre">publish_update()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.merge_responses"><code class="docutils literal notranslate"><span class="pre">merge_responses()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#discovery.discover_servers"><code class="docutils literal notranslate"><span class="pre">discover_servers()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="server.html" title="предыдущая глава">Сервер: приём файлов (server.py)</a></li>
+      <li>Next: <a href="gui.html" title="следующая глава">Графический интерфейс (gui.py)</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/discovery.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

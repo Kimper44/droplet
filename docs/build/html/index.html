@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Droplet — документация к коду &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+    <script src="_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="genindex.html" />
+    <link rel="search" title="Поиск" href="search.html" />
+    <link rel="next" title="Клиент: отправка файлов (client.py)" href="client.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="droplet">
+<h1>Droplet — документация к коду<a class="headerlink" href="#droplet" title="Ссылка на этот заголовок">¶</a></h1>
+<p>Droplet передаёт файлы между компьютерами одной локальной сети:
+находит устройства по UDP и отправляет файлы по HTTP с проверкой
+SHA-256. Руководство пользователя — в README.md в корне репозитория.</p>
+<div class="toctree-wrapper compound">
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="client.html">Клиент: отправка файлов (client.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.parse_address"><code class="docutils literal notranslate"><span class="pre">parse_address()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.file_sha256"><code class="docutils literal notranslate"><span class="pre">file_sha256()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.error_text"><code class="docutils literal notranslate"><span class="pre">error_text()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.check_response"><code class="docutils literal notranslate"><span class="pre">check_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.create_transfer"><code class="docutils literal notranslate"><span class="pre">create_transfer()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.read_status"><code class="docutils literal notranslate"><span class="pre">read_status()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.cancel_transfer"><code class="docutils literal notranslate"><span class="pre">cancel_transfer()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.wait_for_decision"><code class="docutils literal notranslate"><span class="pre">wait_for_decision()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.ProgressReader"><code class="docutils literal notranslate"><span class="pre">ProgressReader</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.upload_content"><code class="docutils literal notranslate"><span class="pre">upload_content()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.check_cancelled"><code class="docutils literal notranslate"><span class="pre">check_cancelled()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.start_stage"><code class="docutils literal notranslate"><span class="pre">start_stage()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.send_file"><code class="docutils literal notranslate"><span class="pre">send_file()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.send_with_progress"><code class="docutils literal notranslate"><span class="pre">send_with_progress()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="client.html#client.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="server.html">Сервер: приём файлов (server.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.RequestHandler"><code class="docutils literal notranslate"><span class="pre">RequestHandler</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.reject_constant"><code class="docutils literal notranslate"><span class="pre">reject_constant()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.read_json"><code class="docutils literal notranslate"><span class="pre">read_json()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.read_filename"><code class="docutils literal notranslate"><span class="pre">read_filename()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.read_size"><code class="docutils literal notranslate"><span class="pre">read_size()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.read_sha256"><code class="docutils literal notranslate"><span class="pre">read_sha256()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.Transfer"><code class="docutils literal notranslate"><span class="pre">Transfer</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.check_upload"><code class="docutils literal notranslate"><span class="pre">check_upload()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.Receiver"><code class="docutils literal notranslate"><span class="pre">Receiver</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.read_chunk"><code class="docutils literal notranslate"><span class="pre">read_chunk()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.save_checked"><code class="docutils literal notranslate"><span class="pre">save_checked()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.create_app"><code class="docutils literal notranslate"><span class="pre">create_app()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.confirm_offers"><code class="docutils literal notranslate"><span class="pre">confirm_offers()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.discovery_reply"><code class="docutils literal notranslate"><span class="pre">discovery_reply()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.answer_discovery"><code class="docutils literal notranslate"><span class="pre">answer_discovery()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.run_server"><code class="docutils literal notranslate"><span class="pre">run_server()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="server.html#server.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="discovery.html">Обнаружение устройств (discovery.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.create_discovery_socket"><code class="docutils literal notranslate"><span class="pre">create_discovery_socket()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.create_discovery_message"><code class="docutils literal notranslate"><span class="pre">create_discovery_message()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.send_discovery_request"><code class="docutils literal notranslate"><span class="pre">send_discovery_request()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.receive_discovery_response"><code class="docutils literal notranslate"><span class="pre">receive_discovery_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.parse_discovery_response"><code class="docutils literal notranslate"><span class="pre">parse_discovery_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.collect_responses"><code class="docutils literal notranslate"><span class="pre">collect_responses()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.remove_expired"><code class="docutils literal notranslate"><span class="pre">remove_expired()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.publish_update"><code class="docutils literal notranslate"><span class="pre">publish_update()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.merge_responses"><code class="docutils literal notranslate"><span class="pre">merge_responses()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="discovery.html#discovery.discover_servers"><code class="docutils literal notranslate"><span class="pre">discover_servers()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="gui.html">Графический интерфейс (gui.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.is_valid_name"><code class="docutils literal notranslate"><span class="pre">is_valid_name()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.format_size"><code class="docutils literal notranslate"><span class="pre">format_size()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.describe_file"><code class="docutils literal notranslate"><span class="pre">describe_file()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.device_label"><code class="docutils literal notranslate"><span class="pre">device_label()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.sorted_devices"><code class="docutils literal notranslate"><span class="pre">sorted_devices()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.make_base_url"><code class="docutils literal notranslate"><span class="pre">make_base_url()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.incoming_label"><code class="docutils literal notranslate"><span class="pre">incoming_label()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.saved_path"><code class="docutils literal notranslate"><span class="pre">saved_path()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.run_receiver"><code class="docutils literal notranslate"><span class="pre">run_receiver()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.file_size"><code class="docutils literal notranslate"><span class="pre">file_size()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.ProgressCounter"><code class="docutils literal notranslate"><span class="pre">ProgressCounter</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.send_files"><code class="docutils literal notranslate"><span class="pre">send_files()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.DropletApp"><code class="docutils literal notranslate"><span class="pre">DropletApp</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="gui.html#gui.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="errors.html">Исключения (errors.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.DropletError"><code class="docutils literal notranslate"><span class="pre">DropletError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.ProtocolError"><code class="docutils literal notranslate"><span class="pre">ProtocolError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.FileReadError"><code class="docutils literal notranslate"><span class="pre">FileReadError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.ConnectionLostError"><code class="docutils literal notranslate"><span class="pre">ConnectionLostError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.TransferDeclinedError"><code class="docutils literal notranslate"><span class="pre">TransferDeclinedError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.NoResponseError"><code class="docutils literal notranslate"><span class="pre">NoResponseError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.TransferCancelledError"><code class="docutils literal notranslate"><span class="pre">TransferCancelledError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.ServerError"><code class="docutils literal notranslate"><span class="pre">ServerError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.TransferNotFoundError"><code class="docutils literal notranslate"><span class="pre">TransferNotFoundError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.ChecksumMismatchError"><code class="docutils literal notranslate"><span class="pre">ChecksumMismatchError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.InsufficientStorageError"><code class="docutils literal notranslate"><span class="pre">InsufficientStorageError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.TransferConflict"><code class="docutils literal notranslate"><span class="pre">TransferConflict</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.DiscoveryError"><code class="docutils literal notranslate"><span class="pre">DiscoveryError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.DiscoveryTimeoutError"><code class="docutils literal notranslate"><span class="pre">DiscoveryTimeoutError</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="errors.html#errors.ReceiveError"><code class="docutils literal notranslate"><span class="pre">ReceiveError</span></code></a></li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="#">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="#">Documentation overview</a><ul>
+      <li>Next: <a href="client.html" title="следующая глава">Клиент: отправка файлов (client.py)</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/index.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

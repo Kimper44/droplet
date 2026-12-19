@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Графический интерфейс (gui.py) &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+    <script src="_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="genindex.html" />
+    <link rel="search" title="Поиск" href="search.html" />
+    <link rel="next" title="Исключения (errors.py)" href="errors.html" />
+    <link rel="prev" title="Обнаружение устройств (discovery.py)" href="discovery.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="module-gui">
+<span id="gui-py"></span><h1>Графический интерфейс (gui.py)<a class="headerlink" href="#module-gui" title="Ссылка на этот заголовок">¶</a></h1>
+<p>Графический интерфейс Droplet: отправка и приём файлов в локальной сети.</p>
+<p>Окно одновременно отправляет и принимает файлы. Вкладка «Отправка»
+показывает устройства, найденные модулем <code class="docutils literal notranslate"><span class="pre">discovery</span></code>, и отправляет
+выбранные файлы функцией <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code>. Вкладка «Приём»
+запускает сервер из модуля <code class="docutils literal notranslate"><span class="pre">server</span></code> и показывает входящие заявки,
+которые пользователь принимает или отклоняет. Потоки обнаружения,
+отправки и приёма не обращаются к виджетам напрямую: они кладут
+сообщения в очереди, а окно забирает их таймером.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.is_valid_name">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">is_valid_name</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="reference internal" href="_modules/gui.html#is_valid_name"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.is_valid_name" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет имя устройства по правилу из PROTOCOL.md, §2.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>name</strong> – Имя устройства для списка у других пользователей.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">True</span></code>, если в имени 1–64 символа, оно не состоит только
+из пробелов и в нём нет непечатаемых символов.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.parse_args">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">parse_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Namespace</span></span></span><a class="reference internal" href="_modules/gui.html#parse_args"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.parse_args" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Разбирает аргументы командной строки графического интерфейса.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>argv</strong> – Список аргументов без имени программы. Если <code class="docutils literal notranslate"><span class="pre">None</span></code>,
+берутся аргументы, с которыми запущена программа.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Объект с полями <code class="docutils literal notranslate"><span class="pre">folder</span></code> (папка для полученных файлов),
+<code class="docutils literal notranslate"><span class="pre">port</span></code> (HTTP-порт приёма), <code class="docutils literal notranslate"><span class="pre">udp_port</span></code> (UDP-порт
+обнаружения) и <code class="docutils literal notranslate"><span class="pre">name</span></code> (имя этого устройства).</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>SystemExit</strong> – Если аргументы указаны неверно, порт вне диапазона
+    1–65535 или имя не подходит по правилу из протокола —
+    код 2, если запрошена справка <code class="docutils literal notranslate"><span class="pre">-h</span></code> — код 0. Перед выходом
+    argparse сам печатает сообщение в консоль.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.format_size">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">format_size</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/gui.html#format_size"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.format_size" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Переводит размер в байтах в короткую строку для пользователя.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>size</strong> – Размер в байтах, целое неотрицательное число.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>одна цифра после
+запятой, единицы с шагом 1024.</p>
+</dd>
+<dt class="field-odd">Тип результата<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Строка вида <code class="docutils literal notranslate"><span class="pre">&quot;512</span> <span class="pre">Б&quot;</span></code> или <code class="docutils literal notranslate"><span class="pre">&quot;1,5</span> <span class="pre">МиБ&quot;</span></code></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.describe_file">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">describe_file</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/gui.html#describe_file"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.describe_file" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Готовит строку для списка файлов: имя и размер.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>path</strong> – Путь к выбранному файлу.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Строка вида <code class="docutils literal notranslate"><span class="pre">&quot;отчёт.pdf</span> <span class="pre">(1,5</span> <span class="pre">МиБ)&quot;</span></code>. Если размер узнать
+не удалось, вместо него пишется «файл недоступен».</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.device_label">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">device_label</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/gui.html#device_label"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.device_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Готовит строку для списка устройств.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>key</strong> – Пара <code class="docutils literal notranslate"><span class="pre">(IP-адрес,</span> <span class="pre">http_port)</span></code> из модуля <code class="docutils literal notranslate"><span class="pre">discovery</span></code>.</p></li>
+<li><p><strong>name</strong> – Имя устройства из UDP-ответа сервера.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Строка вида <code class="docutils literal notranslate"><span class="pre">&quot;Ноутбук</span> <span class="pre">Кирилла</span> <span class="pre">(192.168.1.15:8000)&quot;</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.sorted_devices">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">sorted_devices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">servers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/gui.html#sorted_devices"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.sorted_devices" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Упорядочивает устройства для показа в списке.</p>
+<p>Устройства сортируются по имени без учёта регистра, а при
+одинаковых именах — по IP-адресу и порту, поэтому порядок
+в списке не прыгает между обновлениями.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>servers</strong> – Словарь устройств из <code class="docutils literal notranslate"><span class="pre">discovery</span></code>: ключ
+<code class="docutils literal notranslate"><span class="pre">(IP-адрес,</span> <span class="pre">http_port)</span></code>, значение <code class="docutils literal notranslate"><span class="pre">{&quot;name&quot;:</span> <span class="pre">...,</span>
+<span class="pre">&quot;last_seen&quot;:</span> <span class="pre">...}</span></code>.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Список ключей устройств в порядке показа.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.make_base_url">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">make_base_url</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/gui.html#make_base_url"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.make_base_url" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Собирает адрес сервера для функций модуля <code class="docutils literal notranslate"><span class="pre">client</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>key</strong> – Пара <code class="docutils literal notranslate"><span class="pre">(IP-адрес,</span> <span class="pre">http_port)</span></code> выбранного устройства.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Адрес вида <code class="docutils literal notranslate"><span class="pre">&quot;http://192.168.1.15:8000&quot;</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.incoming_label">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">incoming_label</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="server.html#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/gui.html#incoming_label"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.incoming_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Готовит строку для списка входящих заявок.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>card</strong> – Заявка из <code class="docutils literal notranslate"><span class="pre">server.Receiver</span></code>.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Строка вида <code class="docutils literal notranslate"><span class="pre">&quot;отчёт.pdf</span> <span class="pre">(1,5</span> <span class="pre">МиБ)&quot;</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.saved_path">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">saved_path</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">folder</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">card</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="server.html#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Path</span></span></span><a class="reference internal" href="_modules/gui.html#saved_path"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.saved_path" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Возвращает путь, по которому сервер сохранил принятый файл.</p>
+<p>Сервер кладёт каждый файл в отдельную папку с номером заявки,
+поэтому файлы с одинаковыми именами не перезаписывают друг друга.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>folder</strong> – Папка для полученных файлов.</p></li>
+<li><p><strong>card</strong> – Заявка со статусом <code class="docutils literal notranslate"><span class="pre">completed</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Путь вида <code class="docutils literal notranslate"><span class="pre">received/&lt;id&gt;/&lt;имя</span> <span class="pre">файла&gt;</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.run_receiver">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">run_receiver</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">app</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Flask</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">udp_port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inbox</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#run_receiver"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.run_receiver" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Запускает сервер приёма; работает в фоновом потоке.</p>
+<p>Сервер работает, пока работает программа. Если его не удалось
+запустить (например, порт занят), ошибка передаётся окну через
+ту же очередь, в которую сервер кладёт заявки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>app</strong> – Приложение Flask из <code class="docutils literal notranslate"><span class="pre">server.create_app</span></code>.</p></li>
+<li><p><strong>port</strong> – HTTP-порт приёма файлов.</p></li>
+<li><p><strong>udp_port</strong> – UDP-порт, на котором сервер отвечает на поиск.</p></li>
+<li><p><strong>name</strong> – Имя этого устройства для списка у других.</p></li>
+<li><p><strong>inbox</strong> – Очередь заявок сервера; сюда же кладётся
+<code class="docutils literal notranslate"><span class="pre">ReceiveError</span></code> при ошибке запуска.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.file_size">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">file_size</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">int</span></span></span><a class="reference internal" href="_modules/gui.html#file_size"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.file_size" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Узнаёт размер файла для полосы прогресса.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>path</strong> – Путь к отправляемому файлу.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Размер в байтах или 0, если файл недоступен. Об ошибке чтения
+пользователю сообщит <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code>, а полосе прогресса
+достаточно нуля.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="gui.ProgressCounter">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">ProgressCounter</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">events</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">total</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/gui.html#ProgressCounter"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.ProgressCounter" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
+<p>Считает отправленные байты файла и сообщает о них окну.</p>
+<p>Объект передаётся в <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code> вместо функции
+<code class="docutils literal notranslate"><span class="pre">on_progress</span></code>: его вызывают после каждой прочитанной части файла
+с числом прочитанных байтов. Чтобы не засыпать окно сообщениями,
+в очередь попадает только изменение целого процента.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.ProgressCounter.events">
+<span class="sig-name descname"><span class="pre">events</span></span><a class="headerlink" href="#gui.ProgressCounter.events" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Очередь сообщений для окна.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.ProgressCounter.total">
+<span class="sig-name descname"><span class="pre">total</span></span><a class="headerlink" href="#gui.ProgressCounter.total" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Размер файла в байтах.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.ProgressCounter.sent">
+<span class="sig-name descname"><span class="pre">sent</span></span><a class="headerlink" href="#gui.ProgressCounter.sent" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Сколько байтов уже прочитано для отправки.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.ProgressCounter.percent">
+<span class="sig-name descname"><span class="pre">percent</span></span><a class="headerlink" href="#gui.ProgressCounter.percent" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Последний процент, о котором сообщили окну,
+или -1, если сообщений ещё не было.</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.send_files">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">send_files</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">base_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">paths</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">Path</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">events</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cancel_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#send_files"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.send_files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отправляет файлы по очереди и сообщает окну о каждом шаге.</p>
+<p>Каждый файл отправляет <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code>: он считает SHA-256,
+создаёт заявку, ждёт решения получателя, загружает файл и сам
+отменяет заявку при сбое или отмене. Функция работает в фоновом
+потоке. Ошибка одного файла не останавливает отправку остальных,
+а отмена останавливает всё. Сообщение <code class="docutils literal notranslate"><span class="pre">(&quot;finished&quot;,</span> <span class="pre">...)</span></code>
+отправляется всегда, даже при непредвиденной ошибке, чтобы окно
+не осталось в режиме отправки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>base_url</strong> – Адрес сервера вида <code class="docutils literal notranslate"><span class="pre">http://IPv4:порт</span></code>.</p></li>
+<li><p><strong>paths</strong> – Пути к файлам в порядке отправки.</p></li>
+<li><p><strong>events</strong> – Очередь сообщений для окна: <code class="docutils literal notranslate"><span class="pre">(&quot;file&quot;,</span> <span class="pre">номер,</span> <span class="pre">всего,</span>
+<span class="pre">имя)</span></code>, <code class="docutils literal notranslate"><span class="pre">(&quot;stage&quot;,</span> <span class="pre">текст)</span></code>, <code class="docutils literal notranslate"><span class="pre">(&quot;progress&quot;,</span> <span class="pre">отправлено,</span>
+<span class="pre">всего)</span></code>, <code class="docutils literal notranslate"><span class="pre">(&quot;done&quot;,</span> <span class="pre">имя)</span></code>, <code class="docutils literal notranslate"><span class="pre">(&quot;failed&quot;,</span> <span class="pre">имя,</span> <span class="pre">текст</span>
+<span class="pre">ошибки)</span></code>, <code class="docutils literal notranslate"><span class="pre">(&quot;cancelled&quot;,</span> <span class="pre">имя)</span></code> и <code class="docutils literal notranslate"><span class="pre">(&quot;finished&quot;,</span>
+<span class="pre">отправлено,</span> <span class="pre">всего)</span></code>.</p></li>
+<li><p><strong>cancel_event</strong> – Событие отмены, которое устанавливает окно.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="gui.DropletApp">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">DropletApp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">root</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tk</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">udp_port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">http_port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">folder</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/gui.html#DropletApp"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
+<p>Главное окно Droplet: вкладки «Отправка» и «Приём» и общий журнал.</p>
+<p>Обнаружение устройств, отправка и сервер приёма работают в отдельных
+потоках и передают данные через очереди. Окно раз в <code class="docutils literal notranslate"><span class="pre">POLL_MS</span></code>
+миллисекунд забирает их и обновляет виджеты: tkinter разрешает
+менять виджеты только из главного потока.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.root">
+<span class="sig-name descname"><span class="pre">root</span></span><a class="headerlink" href="#gui.DropletApp.root" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Главное окно tkinter.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.udp_port">
+<span class="sig-name descname"><span class="pre">udp_port</span></span><a class="headerlink" href="#gui.DropletApp.udp_port" title="Ссылка на это определение">¶</a></dt>
+<dd><p>UDP-порт обнаружения устройств.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.http_port">
+<span class="sig-name descname"><span class="pre">http_port</span></span><a class="headerlink" href="#gui.DropletApp.http_port" title="Ссылка на это определение">¶</a></dt>
+<dd><p>HTTP-порт приёма файлов на этом устройстве.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#gui.DropletApp.name" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Имя этого устройства для списка у других.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.receiver">
+<span class="sig-name descname"><span class="pre">receiver</span></span><a class="headerlink" href="#gui.DropletApp.receiver" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Хранилище входящих заявок из модуля <code class="docutils literal notranslate"><span class="pre">server</span></code>.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.inbox">
+<span class="sig-name descname"><span class="pre">inbox</span></span><a class="headerlink" href="#gui.DropletApp.inbox" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Очередь новых и принятых заявок от сервера и ошибок
+<code class="docutils literal notranslate"><span class="pre">ReceiveError</span></code>.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.incoming">
+<span class="sig-name descname"><span class="pre">incoming</span></span><a class="headerlink" href="#gui.DropletApp.incoming" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Ожидающие решения заявки в порядке строк списка.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.devices">
+<span class="sig-name descname"><span class="pre">devices</span></span><a class="headerlink" href="#gui.DropletApp.devices" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Последний снимок устройств из <code class="docutils literal notranslate"><span class="pre">discovery</span></code>.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.device_keys">
+<span class="sig-name descname"><span class="pre">device_keys</span></span><a class="headerlink" href="#gui.DropletApp.device_keys" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Ключи устройств в порядке строк списка.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.files">
+<span class="sig-name descname"><span class="pre">files</span></span><a class="headerlink" href="#gui.DropletApp.files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Пути к выбранным файлам в порядке отправки.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.discovery_updates">
+<span class="sig-name descname"><span class="pre">discovery_updates</span></span><a class="headerlink" href="#gui.DropletApp.discovery_updates" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Очередь снимков устройств и ошибок
+<code class="docutils literal notranslate"><span class="pre">DiscoveryError</span></code> от потока обнаружения.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.stop_discovery">
+<span class="sig-name descname"><span class="pre">stop_discovery</span></span><a class="headerlink" href="#gui.DropletApp.stop_discovery" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Событие остановки потока обнаружения.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.events">
+<span class="sig-name descname"><span class="pre">events</span></span><a class="headerlink" href="#gui.DropletApp.events" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Очередь сообщений от потока отправки.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.cancel_event">
+<span class="sig-name descname"><span class="pre">cancel_event</span></span><a class="headerlink" href="#gui.DropletApp.cancel_event" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Событие отмены текущей отправки.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.sending">
+<span class="sig-name descname"><span class="pre">sending</span></span><a class="headerlink" href="#gui.DropletApp.sending" title="Ссылка на это определение">¶</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">True</span></code>, пока идёт отправка.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.poll_job">
+<span class="sig-name descname"><span class="pre">poll_job</span></span><a class="headerlink" href="#gui.DropletApp.poll_job" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Номер запланированного вызова <code class="docutils literal notranslate"><span class="pre">poll_queues</span></code>
+или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.notebook">
+<span class="sig-name descname"><span class="pre">notebook</span></span><a class="headerlink" href="#gui.DropletApp.notebook" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Вкладки «Отправка» и «Приём».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.receive_tab">
+<span class="sig-name descname"><span class="pre">receive_tab</span></span><a class="headerlink" href="#gui.DropletApp.receive_tab" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Вкладка «Приём».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.device_list">
+<span class="sig-name descname"><span class="pre">device_list</span></span><a class="headerlink" href="#gui.DropletApp.device_list" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Список найденных устройств.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.devices_label">
+<span class="sig-name descname"><span class="pre">devices_label</span></span><a class="headerlink" href="#gui.DropletApp.devices_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Подпись о ходе поиска устройств.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.file_list">
+<span class="sig-name descname"><span class="pre">file_list</span></span><a class="headerlink" href="#gui.DropletApp.file_list" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Список выбранных файлов.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.add_button">
+<span class="sig-name descname"><span class="pre">add_button</span></span><a class="headerlink" href="#gui.DropletApp.add_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Добавить файлы…».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.remove_button">
+<span class="sig-name descname"><span class="pre">remove_button</span></span><a class="headerlink" href="#gui.DropletApp.remove_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Убрать выбранные».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.clear_button">
+<span class="sig-name descname"><span class="pre">clear_button</span></span><a class="headerlink" href="#gui.DropletApp.clear_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Очистить».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.send_button">
+<span class="sig-name descname"><span class="pre">send_button</span></span><a class="headerlink" href="#gui.DropletApp.send_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Отправить».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.cancel_button">
+<span class="sig-name descname"><span class="pre">cancel_button</span></span><a class="headerlink" href="#gui.DropletApp.cancel_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Отменить».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.file_label">
+<span class="sig-name descname"><span class="pre">file_label</span></span><a class="headerlink" href="#gui.DropletApp.file_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Подпись с номером и именем текущего файла.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.stage_label">
+<span class="sig-name descname"><span class="pre">stage_label</span></span><a class="headerlink" href="#gui.DropletApp.stage_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Подпись с текущим этапом отправки.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.progress">
+<span class="sig-name descname"><span class="pre">progress</span></span><a class="headerlink" href="#gui.DropletApp.progress" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Полоса прогресса текущего файла в процентах.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.progress_label">
+<span class="sig-name descname"><span class="pre">progress_label</span></span><a class="headerlink" href="#gui.DropletApp.progress_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Подпись с процентом и объёмом отправленного.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.receive_label">
+<span class="sig-name descname"><span class="pre">receive_label</span></span><a class="headerlink" href="#gui.DropletApp.receive_label" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Подпись с настройками или ошибкой приёма.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.incoming_list">
+<span class="sig-name descname"><span class="pre">incoming_list</span></span><a class="headerlink" href="#gui.DropletApp.incoming_list" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Список входящих заявок.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.accept_button">
+<span class="sig-name descname"><span class="pre">accept_button</span></span><a class="headerlink" href="#gui.DropletApp.accept_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Принять».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.decline_button">
+<span class="sig-name descname"><span class="pre">decline_button</span></span><a class="headerlink" href="#gui.DropletApp.decline_button" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Кнопка «Отклонить».</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="gui.DropletApp.log">
+<span class="sig-name descname"><span class="pre">log</span></span><a class="headerlink" href="#gui.DropletApp.log" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Журнал отправки и приёма.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.build_devices_frame">
+<span class="sig-name descname"><span class="pre">build_devices_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parent</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Frame</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.build_devices_frame"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.build_devices_frame" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт рамку со списком устройств в сети.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>parent</strong> – Вкладка, в которой размещается рамка.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.build_files_frame">
+<span class="sig-name descname"><span class="pre">build_files_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parent</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Frame</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.build_files_frame"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.build_files_frame" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт рамку со списком файлов и кнопками для него.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>parent</strong> – Вкладка, в которой размещается рамка.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.build_send_frame">
+<span class="sig-name descname"><span class="pre">build_send_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parent</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Frame</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.build_send_frame"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.build_send_frame" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт кнопки отправки и рамку с полосой прогресса.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>parent</strong> – Вкладка, в которой размещаются виджеты.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.build_receive_tab">
+<span class="sig-name descname"><span class="pre">build_receive_tab</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parent</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Frame</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.build_receive_tab"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.build_receive_tab" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт вкладку приёма: настройки, входящие заявки, кнопки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>parent</strong> – Вкладка «Приём».</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.build_log">
+<span class="sig-name descname"><span class="pre">build_log</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.build_log"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.build_log" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт общий журнал отправки и приёма под вкладками.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.start">
+<span class="sig-name descname"><span class="pre">start</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.start"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.start" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Запускает сервер приёма, обнаружение устройств и опрос очередей.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.write_log">
+<span class="sig-name descname"><span class="pre">write_log</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">text</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.write_log"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.write_log" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Добавляет строку в конец журнала.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>text</strong> – Строка для журнала.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.selected_device">
+<span class="sig-name descname"><span class="pre">selected_device</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.selected_device"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.selected_device" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Возвращает выбранное в списке устройство.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Результат<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Пара <code class="docutils literal notranslate"><span class="pre">(IP-адрес,</span> <span class="pre">http_port)</span></code> или <code class="docutils literal notranslate"><span class="pre">None</span></code>, если ничего
+не выбрано.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.selected_incoming">
+<span class="sig-name descname"><span class="pre">selected_incoming</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="server.html#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.selected_incoming"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.selected_incoming" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Возвращает выбранную входящую заявку.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Результат<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Заявка или <code class="docutils literal notranslate"><span class="pre">None</span></code>, если ничего не выбрано.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.refresh_buttons">
+<span class="sig-name descname"><span class="pre">refresh_buttons</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.refresh_buttons"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.refresh_buttons" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Включает и выключает кнопки по текущему состоянию окна.</p>
+<p>Отправить можно, когда выбраны устройство и хотя бы один файл
+и отправка ещё не идёт. Во время отправки список файлов
+менять нельзя, зато можно её отменить. Принять или отклонить
+можно выбранную входящую заявку.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.update_devices">
+<span class="sig-name descname"><span class="pre">update_devices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">servers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.update_devices"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.update_devices" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Показывает новый снимок устройств, сохраняя выбор.</p>
+<p>Если выбранное устройство пропало из сети, выбор снимается.
+Это устройство тоже отвечает на поиск, поэтому оно помечается
+в списке: отправить файл самому себе можно, но легко перепутать.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>servers</strong> – Словарь устройств из <code class="docutils literal notranslate"><span class="pre">discovery</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.refresh_files">
+<span class="sig-name descname"><span class="pre">refresh_files</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.refresh_files"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.refresh_files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Перерисовывает список выбранных файлов.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.add_files">
+<span class="sig-name descname"><span class="pre">add_files</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.add_files"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.add_files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Открывает диалог выбора файлов и добавляет их в список.</p>
+<p>Уже добавленные файлы повторно не добавляются.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.remove_files">
+<span class="sig-name descname"><span class="pre">remove_files</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.remove_files"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.remove_files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Убирает из списка выделенные файлы.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.clear_files">
+<span class="sig-name descname"><span class="pre">clear_files</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.clear_files"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.clear_files" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Очищает список файлов.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.refresh_incoming">
+<span class="sig-name descname"><span class="pre">refresh_incoming</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.refresh_incoming"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.refresh_incoming" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Сверяет список входящих заявок с сервером.</p>
+<p>Заявки берутся из <code class="docutils literal notranslate"><span class="pre">receiver.pending()</span></code>, поэтому заявка,
+которую отправитель отменил или которая уже решена, сразу
+пропадает из списка. Выбор сохраняется по номеру заявки.
+На вкладке «Приём» показывается число ожидающих заявок.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.decide">
+<span class="sig-name descname"><span class="pre">decide</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">accept</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.decide"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.decide" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Принимает или отклоняет выбранную входящую заявку.</p>
+<p>Если отправитель успел отменить заявку, сервер не даст
+принять решение, и в журнал попадёт причина (PROTOCOL.md, §5.5).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>accept</strong> – <code class="docutils literal notranslate"><span class="pre">True</span></code> — принять файл, <code class="docutils literal notranslate"><span class="pre">False</span></code> — отклонить.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.handle_incoming">
+<span class="sig-name descname"><span class="pre">handle_incoming</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">item</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="server.html#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference internal" href="errors.html#errors.ReceiveError" title="errors.ReceiveError"><span class="pre">ReceiveError</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.handle_incoming"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.handle_incoming" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Обрабатывает сообщение сервера приёма.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>item</strong> – Новая заявка (статус <code class="docutils literal notranslate"><span class="pre">pending</span></code>), сохранённый файл
+(статус <code class="docutils literal notranslate"><span class="pre">completed</span></code>) или ошибка запуска приёма.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.poll_queues">
+<span class="sig-name descname"><span class="pre">poll_queues</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.poll_queues"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.poll_queues" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Забирает сообщения фоновых потоков и обновляет окно.</p>
+<p>Вызывается таймером tkinter раз в <code class="docutils literal notranslate"><span class="pre">POLL_MS</span></code> миллисекунд
+и сам планирует следующий вызов.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.handle_event">
+<span class="sig-name descname"><span class="pre">handle_event</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.handle_event"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.handle_event" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Обновляет окно по сообщению потока отправки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>event</strong> – Кортеж, первый элемент которого — вид сообщения
+(см. <code class="docutils literal notranslate"><span class="pre">send_files</span></code>).</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.start_sending">
+<span class="sig-name descname"><span class="pre">start_sending</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.start_sending"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.start_sending" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Запускает отправку выбранных файлов в отдельном потоке.</p>
+<p>Поток обычный, не фоновый (<code class="docutils literal notranslate"><span class="pre">daemon=False</span></code>): если окно закроют
+во время отправки, Python дождётся, пока <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code>
+отменит заявку на сервере, и только потом завершится.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.cancel_sending">
+<span class="sig-name descname"><span class="pre">cancel_sending</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.cancel_sending"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.cancel_sending" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отменяет отправку по кнопке «Отменить».</p>
+<p>Окно только ставит событие отмены. <code class="docutils literal notranslate"><span class="pre">client.send_file</span></code> замечает
+его между этапами, в цикле ожидания решения и при чтении
+очередной части файла, отменяет заявку на сервере и бросает
+<code class="docutils literal notranslate"><span class="pre">TransferCancelledError</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="gui.DropletApp.close">
+<span class="sig-name descname"><span class="pre">close</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">confirm</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/gui.html#DropletApp.close"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.DropletApp.close" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Закрывает окно и останавливает фоновые потоки.</p>
+<p>Если идёт отправка, сначала спрашивает подтверждение и отменяет
+её. Поток отправки сам отменит заявку на сервере до выхода
+из программы.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>confirm</strong> – Спрашивать ли подтверждение, если идёт отправка.</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="gui.main">
+<span class="sig-prename descclassname"><span class="pre">gui.</span></span><span class="sig-name descname"><span class="pre">main</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">int</span></span></span><a class="reference internal" href="_modules/gui.html#main"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#gui.main" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Точка входа: открывает окно и ждёт, пока его закроют.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>argv</strong> – Список аргументов без имени программы. Если <code class="docutils literal notranslate"><span class="pre">None</span></code>,
+берутся аргументы, с которыми запущена программа.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>0 при успехе, 1 если окно не удалось открыть.</p>
+</dd>
+<dt class="field-odd">Тип результата<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Код завершения</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Графический интерфейс (gui.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#gui.is_valid_name"><code class="docutils literal notranslate"><span class="pre">is_valid_name()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.format_size"><code class="docutils literal notranslate"><span class="pre">format_size()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.describe_file"><code class="docutils literal notranslate"><span class="pre">describe_file()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.device_label"><code class="docutils literal notranslate"><span class="pre">device_label()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.sorted_devices"><code class="docutils literal notranslate"><span class="pre">sorted_devices()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.make_base_url"><code class="docutils literal notranslate"><span class="pre">make_base_url()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.incoming_label"><code class="docutils literal notranslate"><span class="pre">incoming_label()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.saved_path"><code class="docutils literal notranslate"><span class="pre">saved_path()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.run_receiver"><code class="docutils literal notranslate"><span class="pre">run_receiver()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.file_size"><code class="docutils literal notranslate"><span class="pre">file_size()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.ProgressCounter"><code class="docutils literal notranslate"><span class="pre">ProgressCounter</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.send_files"><code class="docutils literal notranslate"><span class="pre">send_files()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.DropletApp"><code class="docutils literal notranslate"><span class="pre">DropletApp</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#gui.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="discovery.html" title="предыдущая глава">Обнаружение устройств (discovery.py)</a></li>
+      <li>Next: <a href="errors.html" title="следующая глава">Исключения (errors.py)</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/gui.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

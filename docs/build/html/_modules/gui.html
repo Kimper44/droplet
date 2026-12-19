@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>gui &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../_static/alabaster.css?v=27fed22d" />
+    <script src="../_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="../genindex.html" />
+    <link rel="search" title="Поиск" href="../search.html" />
+   
+  <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Исходный код gui</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Графический интерфейс Droplet: отправка и приём файлов в локальной сети.</span>
+
+<span class="sd">Окно одновременно отправляет и принимает файлы. Вкладка «Отправка»</span>
+<span class="sd">показывает устройства, найденные модулем ``discovery``, и отправляет</span>
+<span class="sd">выбранные файлы функцией ``client.send_file``. Вкладка «Приём»</span>
+<span class="sd">запускает сервер из модуля ``server`` и показывает входящие заявки,</span>
+<span class="sd">которые пользователь принимает или отклоняет. Потоки обнаружения,</span>
+<span class="sd">отправки и приёма не обращаются к виджетам напрямую: они кладут</span>
+<span class="sd">сообщения в очереди, а окно забирает их таймером.</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">argparse</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">queue</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">socket</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">tkinter</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tk</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tkinter</span><span class="w"> </span><span class="kn">import</span> <span class="n">filedialog</span><span class="p">,</span> <span class="n">messagebox</span><span class="p">,</span> <span class="n">ttk</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tkinter.scrolledtext</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScrolledText</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">flask</span><span class="w"> </span><span class="kn">import</span> <span class="n">Flask</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">client</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">discovery</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">server</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">errors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">DiscoveryError</span><span class="p">,</span>
+    <span class="n">DropletError</span><span class="p">,</span>
+    <span class="n">ProtocolError</span><span class="p">,</span>
+    <span class="n">ReceiveError</span><span class="p">,</span>
+    <span class="n">TransferCancelledError</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">RECEIVE_HOST</span> <span class="o">=</span> <span class="s2">"0.0.0.0"</span>
+<span class="n">POLL_MS</span> <span class="o">=</span> <span class="mi">100</span>
+<span class="n">SIZE_UNITS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"КиБ"</span><span class="p">,</span> <span class="s2">"МиБ"</span><span class="p">,</span> <span class="s2">"ГиБ"</span><span class="p">,</span> <span class="s2">"ТиБ"</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="is_valid_name">
+<a class="viewcode-back" href="../gui.html#gui.is_valid_name">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">is_valid_name</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет имя устройства по правилу из PROTOCOL.md, §2.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        name: Имя устройства для списка у других пользователей.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        ``True``, если в имени 1–64 символа, оно не состоит только</span>
+<span class="sd">        из пробелов и в нём нет непечатаемых символов.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="nb">len</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">64</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">name</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span> <span class="ow">and</span> <span class="n">name</span><span class="o">.</span><span class="n">isprintable</span><span class="p">()</span></div>
+
+
+
+<div class="viewcode-block" id="parse_args">
+<a class="viewcode-back" href="../gui.html#gui.parse_args">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">argparse</span><span class="o">.</span><span class="n">Namespace</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Разбирает аргументы командной строки графического интерфейса.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Список аргументов без имени программы. Если ``None``,</span>
+<span class="sd">            берутся аргументы, с которыми запущена программа.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Объект с полями ``folder`` (папка для полученных файлов),</span>
+<span class="sd">        ``port`` (HTTP-порт приёма), ``udp_port`` (UDP-порт</span>
+<span class="sd">        обнаружения) и ``name`` (имя этого устройства).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        SystemExit: Если аргументы указаны неверно, порт вне диапазона</span>
+<span class="sd">            1–65535 или имя не подходит по правилу из протокола —</span>
+<span class="sd">            код 2, если запрошена справка ``-h`` — код 0. Перед выходом</span>
+<span class="sd">            argparse сам печатает сообщение в консоль.</span>
+<span class="sd">    """</span>
+    <span class="n">parser</span> <span class="o">=</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">(</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">"Отправка и приём файлов Droplet в локальной сети"</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--folder"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="n">Path</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"received"</span><span class="p">),</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"папка для полученных файлов (по умолчанию received)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--port"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">8000</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"HTTP-порт приёма файлов (по умолчанию 8000)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--udp-port"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">discovery</span><span class="o">.</span><span class="n">DISCOVERY_PORT</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"UDP-порт обнаружения устройств (по умолчанию 8001)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--name"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">socket</span><span class="o">.</span><span class="n">gethostname</span><span class="p">()[:</span><span class="mi">64</span><span class="p">],</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"имя этого устройства в списке у других "</span>
+             <span class="s2">"(по умолчанию имя компьютера)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="n">parser</span><span class="o">.</span><span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">args</span><span class="o">.</span><span class="n">port</span> <span class="o">&lt;=</span> <span class="mi">65535</span><span class="p">:</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--port: укажите число от 1 до 65535"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">args</span><span class="o">.</span><span class="n">udp_port</span> <span class="o">&lt;=</span> <span class="mi">65535</span><span class="p">:</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--udp-port: укажите число от 1 до 65535"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">is_valid_name</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="p">):</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span>
+            <span class="s2">"--name: нужно 1–64 печатаемых символа, не только пробелы"</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">args</span></div>
+
+
+
+<div class="viewcode-block" id="format_size">
+<a class="viewcode-back" href="../gui.html#gui.format_size">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">format_size</span><span class="p">(</span><span class="n">size</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Переводит размер в байтах в короткую строку для пользователя.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        size: Размер в байтах, целое неотрицательное число.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Строка вида ``"512 Б"`` или ``"1,5 МиБ"``: одна цифра после</span>
+<span class="sd">        запятой, единицы с шагом 1024.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">size</span> <span class="o">&lt;</span> <span class="mi">1024</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">size</span><span class="si">}</span><span class="s2"> Б"</span>
+    <span class="n">value</span> <span class="o">=</span> <span class="n">size</span> <span class="o">/</span> <span class="mi">1024</span>
+    <span class="n">unit_index</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">while</span> <span class="n">value</span> <span class="o">&gt;=</span> <span class="mi">1024</span> <span class="ow">and</span> <span class="n">unit_index</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">SIZE_UNITS</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="n">value</span> <span class="o">/=</span> <span class="mi">1024</span>
+        <span class="n">unit_index</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">value</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">SIZE_UNITS</span><span class="p">[</span><span class="n">unit_index</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"."</span><span class="p">,</span> <span class="s2">","</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="describe_file">
+<a class="viewcode-back" href="../gui.html#gui.describe_file">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">describe_file</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Готовит строку для списка файлов: имя и размер.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        path: Путь к выбранному файлу.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Строка вида ``"отчёт.pdf (1,5 МиБ)"``. Если размер узнать</span>
+<span class="sd">        не удалось, вместо него пишется «файл недоступен».</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span>
+    <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> (файл недоступен)"</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">format_size</span><span class="p">(</span><span class="n">size</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span></div>
+
+
+
+<div class="viewcode-block" id="device_label">
+<a class="viewcode-back" href="../gui.html#gui.device_label">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">device_label</span><span class="p">(</span><span class="n">key</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Готовит строку для списка устройств.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        key: Пара ``(IP-адрес, http_port)`` из модуля ``discovery``.</span>
+<span class="sd">        name: Имя устройства из UDP-ответа сервера.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Строка вида ``"Ноутбук Кирилла (192.168.1.15:8000)"``.</span>
+<span class="sd">    """</span>
+    <span class="n">host</span><span class="p">,</span> <span class="n">port</span> <span class="o">=</span> <span class="n">key</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">host</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2">)"</span></div>
+
+
+
+<div class="viewcode-block" id="sorted_devices">
+<a class="viewcode-back" href="../gui.html#gui.sorted_devices">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">sorted_devices</span><span class="p">(</span><span class="n">servers</span><span class="p">:</span> <span class="n">discovery</span><span class="o">.</span><span class="n">Servers</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Упорядочивает устройства для показа в списке.</span>
+
+<span class="sd">    Устройства сортируются по имени без учёта регистра, а при</span>
+<span class="sd">    одинаковых именах — по IP-адресу и порту, поэтому порядок</span>
+<span class="sd">    в списке не прыгает между обновлениями.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        servers: Словарь устройств из ``discovery``: ключ</span>
+<span class="sd">            ``(IP-адрес, http_port)``, значение ``{"name": ...,</span>
+<span class="sd">            "last_seen": ...}``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Список ключей устройств в порядке показа.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span>
+        <span class="n">servers</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">key</span><span class="p">:</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">servers</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">"name"</span><span class="p">])</span><span class="o">.</span><span class="n">lower</span><span class="p">(),</span> <span class="n">key</span><span class="p">)</span>
+    <span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="make_base_url">
+<a class="viewcode-back" href="../gui.html#gui.make_base_url">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">make_base_url</span><span class="p">(</span><span class="n">key</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Собирает адрес сервера для функций модуля ``client``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        key: Пара ``(IP-адрес, http_port)`` выбранного устройства.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Адрес вида ``"http://192.168.1.15:8000"``.</span>
+<span class="sd">    """</span>
+    <span class="n">host</span><span class="p">,</span> <span class="n">port</span> <span class="o">=</span> <span class="n">key</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"http://</span><span class="si">{</span><span class="n">host</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2">"</span></div>
+
+
+
+<div class="viewcode-block" id="incoming_label">
+<a class="viewcode-back" href="../gui.html#gui.incoming_label">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">incoming_label</span><span class="p">(</span><span class="n">card</span><span class="p">:</span> <span class="n">server</span><span class="o">.</span><span class="n">Transfer</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Готовит строку для списка входящих заявок.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        card: Заявка из ``server.Receiver``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Строка вида ``"отчёт.pdf (1,5 МиБ)"``.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">format_size</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">size</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span></div>
+
+
+
+<div class="viewcode-block" id="saved_path">
+<a class="viewcode-back" href="../gui.html#gui.saved_path">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">saved_path</span><span class="p">(</span><span class="n">folder</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">card</span><span class="p">:</span> <span class="n">server</span><span class="o">.</span><span class="n">Transfer</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Возвращает путь, по которому сервер сохранил принятый файл.</span>
+
+<span class="sd">    Сервер кладёт каждый файл в отдельную папку с номером заявки,</span>
+<span class="sd">    поэтому файлы с одинаковыми именами не перезаписывают друг друга.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        folder: Папка для полученных файлов.</span>
+<span class="sd">        card: Заявка со статусом ``completed``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Путь вида ``received/&lt;id&gt;/&lt;имя файла&gt;``.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">folder</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">id</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">filename</span></div>
+
+
+
+<div class="viewcode-block" id="run_receiver">
+<a class="viewcode-back" href="../gui.html#gui.run_receiver">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">run_receiver</span><span class="p">(</span>
+    <span class="n">app</span><span class="p">:</span> <span class="n">Flask</span><span class="p">,</span>
+    <span class="n">port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+    <span class="n">udp_port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">inbox</span><span class="p">:</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Запускает сервер приёма; работает в фоновом потоке.</span>
+
+<span class="sd">    Сервер работает, пока работает программа. Если его не удалось</span>
+<span class="sd">    запустить (например, порт занят), ошибка передаётся окну через</span>
+<span class="sd">    ту же очередь, в которую сервер кладёт заявки.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        app: Приложение Flask из ``server.create_app``.</span>
+<span class="sd">        port: HTTP-порт приёма файлов.</span>
+<span class="sd">        udp_port: UDP-порт, на котором сервер отвечает на поиск.</span>
+<span class="sd">        name: Имя этого устройства для списка у других.</span>
+<span class="sd">        inbox: Очередь заявок сервера; сюда же кладётся</span>
+<span class="sd">            ``ReceiveError`` при ошибке запуска.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">server</span><span class="o">.</span><span class="n">run_server</span><span class="p">(</span><span class="n">app</span><span class="p">,</span> <span class="n">RECEIVE_HOST</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="n">udp_port</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="n">error</span> <span class="o">=</span> <span class="n">ReceiveError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"приём файлов не запущен: </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">error</span><span class="o">.</span><span class="n">__cause__</span> <span class="o">=</span> <span class="n">err</span>
+        <span class="n">inbox</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="n">error</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="file_size">
+<a class="viewcode-back" href="../gui.html#gui.file_size">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">file_size</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Узнаёт размер файла для полосы прогресса.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        path: Путь к отправляемому файлу.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Размер в байтах или 0, если файл недоступен. Об ошибке чтения</span>
+<span class="sd">        пользователю сообщит ``client.send_file``, а полосе прогресса</span>
+<span class="sd">        достаточно нуля.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span>
+    <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="mi">0</span></div>
+
+
+
+<div class="viewcode-block" id="ProgressCounter">
+<a class="viewcode-back" href="../gui.html#gui.ProgressCounter">[документация]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">ProgressCounter</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Считает отправленные байты файла и сообщает о них окну.</span>
+
+<span class="sd">    Объект передаётся в ``client.send_file`` вместо функции</span>
+<span class="sd">    ``on_progress``: его вызывают после каждой прочитанной части файла</span>
+<span class="sd">    с числом прочитанных байтов. Чтобы не засыпать окно сообщениями,</span>
+<span class="sd">    в очередь попадает только изменение целого процента.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        events: Очередь сообщений для окна.</span>
+<span class="sd">        total: Размер файла в байтах.</span>
+<span class="sd">        sent: Сколько байтов уже прочитано для отправки.</span>
+<span class="sd">        percent: Последний процент, о котором сообщили окну,</span>
+<span class="sd">            или -1, если сообщений ещё не было.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">events</span><span class="p">:</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">,</span> <span class="n">total</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Сохраняет очередь и размер файла.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            events: Очередь сообщений для окна.</span>
+<span class="sd">            total: Размер файла в байтах.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">events</span> <span class="o">=</span> <span class="n">events</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">total</span> <span class="o">=</span> <span class="n">total</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sent</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">percent</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__call__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Учитывает очередную часть файла.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            count: Сколько байтов прочитано за последний раз.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sent</span> <span class="o">+=</span> <span class="n">count</span>
+        <span class="n">percent</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">sent</span> <span class="o">*</span> <span class="mi">100</span> <span class="o">//</span> <span class="nb">max</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">total</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="mi">100</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">percent</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">percent</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">percent</span> <span class="o">=</span> <span class="n">percent</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"progress"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">sent</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">total</span><span class="p">))</span></div>
+
+
+
+<div class="viewcode-block" id="send_files">
+<a class="viewcode-back" href="../gui.html#gui.send_files">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">send_files</span><span class="p">(</span>
+    <span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">paths</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Path</span><span class="p">],</span>
+    <span class="n">events</span><span class="p">:</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">,</span>
+    <span class="n">cancel_event</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отправляет файлы по очереди и сообщает окну о каждом шаге.</span>
+
+<span class="sd">    Каждый файл отправляет ``client.send_file``: он считает SHA-256,</span>
+<span class="sd">    создаёт заявку, ждёт решения получателя, загружает файл и сам</span>
+<span class="sd">    отменяет заявку при сбое или отмене. Функция работает в фоновом</span>
+<span class="sd">    потоке. Ошибка одного файла не останавливает отправку остальных,</span>
+<span class="sd">    а отмена останавливает всё. Сообщение ``("finished", ...)``</span>
+<span class="sd">    отправляется всегда, даже при непредвиденной ошибке, чтобы окно</span>
+<span class="sd">    не осталось в режиме отправки.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        base_url: Адрес сервера вида ``http://IPv4:порт``.</span>
+<span class="sd">        paths: Пути к файлам в порядке отправки.</span>
+<span class="sd">        events: Очередь сообщений для окна: ``("file", номер, всего,</span>
+<span class="sd">            имя)``, ``("stage", текст)``, ``("progress", отправлено,</span>
+<span class="sd">            всего)``, ``("done", имя)``, ``("failed", имя, текст</span>
+<span class="sd">            ошибки)``, ``("cancelled", имя)`` и ``("finished",</span>
+<span class="sd">            отправлено, всего)``.</span>
+<span class="sd">        cancel_event: Событие отмены, которое устанавливает окно.</span>
+<span class="sd">    """</span>
+    <span class="n">sent_count</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">number</span><span class="p">,</span> <span class="n">path</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">paths</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">1</span><span class="p">):</span>
+            <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"file"</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">paths</span><span class="p">),</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">))</span>
+            <span class="n">counter</span> <span class="o">=</span> <span class="n">ProgressCounter</span><span class="p">(</span><span class="n">events</span><span class="p">,</span> <span class="n">file_size</span><span class="p">(</span><span class="n">path</span><span class="p">))</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">client</span><span class="o">.</span><span class="n">send_file</span><span class="p">(</span>
+                    <span class="n">base_url</span><span class="p">,</span>
+                    <span class="n">path</span><span class="p">,</span>
+                    <span class="n">on_progress</span><span class="o">=</span><span class="n">counter</span><span class="p">,</span>
+                    <span class="n">cancel_event</span><span class="o">=</span><span class="n">cancel_event</span><span class="p">,</span>
+                    <span class="n">on_stage</span><span class="o">=</span><span class="k">lambda</span> <span class="n">text</span><span class="p">:</span> <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"stage"</span><span class="p">,</span> <span class="n">text</span><span class="p">)),</span>
+                <span class="p">)</span>
+            <span class="k">except</span> <span class="n">TransferCancelledError</span><span class="p">:</span>
+                <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"cancelled"</span><span class="p">,</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">))</span>
+                <span class="k">break</span>
+            <span class="k">except</span> <span class="n">DropletError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+                <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"failed"</span><span class="p">,</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">err</span><span class="p">)))</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">sent_count</span> <span class="o">+=</span> <span class="mi">1</span>
+                <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"done"</span><span class="p">,</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">))</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="n">events</span><span class="o">.</span><span class="n">put</span><span class="p">((</span><span class="s2">"finished"</span><span class="p">,</span> <span class="n">sent_count</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">paths</span><span class="p">)))</span></div>
+
+
+
+<div class="viewcode-block" id="DropletApp">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp">[документация]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">DropletApp</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Главное окно Droplet: вкладки «Отправка» и «Приём» и общий журнал.</span>
+
+<span class="sd">    Обнаружение устройств, отправка и сервер приёма работают в отдельных</span>
+<span class="sd">    потоках и передают данные через очереди. Окно раз в ``POLL_MS``</span>
+<span class="sd">    миллисекунд забирает их и обновляет виджеты: tkinter разрешает</span>
+<span class="sd">    менять виджеты только из главного потока.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        root: Главное окно tkinter.</span>
+<span class="sd">        udp_port: UDP-порт обнаружения устройств.</span>
+<span class="sd">        http_port: HTTP-порт приёма файлов на этом устройстве.</span>
+<span class="sd">        name: Имя этого устройства для списка у других.</span>
+<span class="sd">        receiver: Хранилище входящих заявок из модуля ``server``.</span>
+<span class="sd">        inbox: Очередь новых и принятых заявок от сервера и ошибок</span>
+<span class="sd">            ``ReceiveError``.</span>
+<span class="sd">        incoming: Ожидающие решения заявки в порядке строк списка.</span>
+<span class="sd">        devices: Последний снимок устройств из ``discovery``.</span>
+<span class="sd">        device_keys: Ключи устройств в порядке строк списка.</span>
+<span class="sd">        files: Пути к выбранным файлам в порядке отправки.</span>
+<span class="sd">        discovery_updates: Очередь снимков устройств и ошибок</span>
+<span class="sd">            ``DiscoveryError`` от потока обнаружения.</span>
+<span class="sd">        stop_discovery: Событие остановки потока обнаружения.</span>
+<span class="sd">        events: Очередь сообщений от потока отправки.</span>
+<span class="sd">        cancel_event: Событие отмены текущей отправки.</span>
+<span class="sd">        sending: ``True``, пока идёт отправка.</span>
+<span class="sd">        poll_job: Номер запланированного вызова ``poll_queues``</span>
+<span class="sd">            или ``None``.</span>
+<span class="sd">        notebook: Вкладки «Отправка» и «Приём».</span>
+<span class="sd">        receive_tab: Вкладка «Приём».</span>
+<span class="sd">        device_list: Список найденных устройств.</span>
+<span class="sd">        devices_label: Подпись о ходе поиска устройств.</span>
+<span class="sd">        file_list: Список выбранных файлов.</span>
+<span class="sd">        add_button: Кнопка «Добавить файлы…».</span>
+<span class="sd">        remove_button: Кнопка «Убрать выбранные».</span>
+<span class="sd">        clear_button: Кнопка «Очистить».</span>
+<span class="sd">        send_button: Кнопка «Отправить».</span>
+<span class="sd">        cancel_button: Кнопка «Отменить».</span>
+<span class="sd">        file_label: Подпись с номером и именем текущего файла.</span>
+<span class="sd">        stage_label: Подпись с текущим этапом отправки.</span>
+<span class="sd">        progress: Полоса прогресса текущего файла в процентах.</span>
+<span class="sd">        progress_label: Подпись с процентом и объёмом отправленного.</span>
+<span class="sd">        receive_label: Подпись с настройками или ошибкой приёма.</span>
+<span class="sd">        incoming_list: Список входящих заявок.</span>
+<span class="sd">        accept_button: Кнопка «Принять».</span>
+<span class="sd">        decline_button: Кнопка «Отклонить».</span>
+<span class="sd">        log: Журнал отправки и приёма.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">root</span><span class="p">:</span> <span class="n">tk</span><span class="o">.</span><span class="n">Tk</span><span class="p">,</span>
+        <span class="n">udp_port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">http_port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">folder</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт виджеты окна. Фоновые потоки запускает ``start``.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            root: Главное окно tkinter.</span>
+<span class="sd">            udp_port: UDP-порт обнаружения устройств.</span>
+<span class="sd">            http_port: HTTP-порт приёма файлов.</span>
+<span class="sd">            name: Имя этого устройства для списка у других.</span>
+<span class="sd">            folder: Папка для полученных файлов.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">root</span> <span class="o">=</span> <span class="n">root</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">udp_port</span> <span class="o">=</span> <span class="n">udp_port</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">http_port</span> <span class="o">=</span> <span class="n">http_port</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">name</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receiver</span> <span class="o">=</span> <span class="n">server</span><span class="o">.</span><span class="n">Receiver</span><span class="p">(</span><span class="n">folder</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">inbox</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">server</span><span class="o">.</span><span class="n">Transfer</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">devices</span><span class="p">:</span> <span class="n">discovery</span><span class="o">.</span><span class="n">Servers</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Path</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">discovery_updates</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stop_discovery</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">events</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sending</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+
+        <span class="n">root</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Droplet — </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">root</span><span class="o">.</span><span class="n">minsize</span><span class="p">(</span><span class="mi">520</span><span class="p">,</span> <span class="mi">640</span><span class="p">)</span>
+        <span class="n">root</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">root</span><span class="o">.</span><span class="n">rowconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">root</span><span class="o">.</span><span class="n">protocol</span><span class="p">(</span><span class="s2">"WM_DELETE_WINDOW"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">close</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">notebook</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Notebook</span><span class="p">(</span><span class="n">root</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">send_tab</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="p">)</span>
+        <span class="n">send_tab</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">send_tab</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Отправка"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span><span class="o">.</span><span class="n">rowconfigure</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Приём"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">build_devices_frame</span><span class="p">(</span><span class="n">send_tab</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">build_files_frame</span><span class="p">(</span><span class="n">send_tab</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">build_send_frame</span><span class="p">(</span><span class="n">send_tab</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">build_receive_tab</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">build_log</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span>
+
+<div class="viewcode-block" id="DropletApp.build_devices_frame">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.build_devices_frame">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">build_devices_frame</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">parent</span><span class="p">:</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт рамку со списком устройств в сети.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            parent: Вкладка, в которой размещается рамка.</span>
+<span class="sd">        """</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">LabelFrame</span><span class="p">(</span><span class="n">parent</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Устройства в сети"</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">Listbox</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">height</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">exportselection</span><span class="o">=</span><span class="kc">False</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">bind</span><span class="p">(</span>
+            <span class="s2">"&lt;&lt;ListboxSelect&gt;&gt;"</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">event</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">devices_label</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Поиск устройств…"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">devices_label</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.build_files_frame">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.build_files_frame">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">build_files_frame</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">parent</span><span class="p">:</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт рамку со списком файлов и кнопками для него.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            parent: Вкладка, в которой размещается рамка.</span>
+<span class="sd">        """</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">LabelFrame</span><span class="p">(</span><span class="n">parent</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Файлы для отправки"</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file_list</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">Listbox</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">height</span><span class="o">=</span><span class="mi">6</span><span class="p">,</span> <span class="n">selectmode</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">EXTENDED</span><span class="p">,</span> <span class="n">exportselection</span><span class="o">=</span><span class="kc">False</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file_list</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">columnspan</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">add_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Добавить файлы…"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">add_files</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">add_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">remove_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Убрать выбранные"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">remove_files</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">remove_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">clear_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Очистить"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">clear_files</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">clear_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.build_send_frame">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.build_send_frame">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">build_send_frame</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">parent</span><span class="p">:</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт кнопки отправки и рамку с полосой прогресса.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            parent: Вкладка, в которой размещаются виджеты.</span>
+<span class="sd">        """</span>
+        <span class="n">buttons</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">(</span><span class="n">parent</span><span class="p">)</span>
+        <span class="n">buttons</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"e"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">send_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">buttons</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Отправить"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">start_sending</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">send_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancel_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">buttons</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Отменить"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">cancel_sending</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancel_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">LabelFrame</span><span class="p">(</span><span class="n">parent</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Ход отправки"</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file_label</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file_label</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stage_label</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stage_label</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">progress</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Progressbar</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">maximum</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">progress</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"ew"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">progress_label</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">progress_label</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.build_receive_tab">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.build_receive_tab">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">build_receive_tab</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">parent</span><span class="p">:</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Frame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт вкладку приёма: настройки, входящие заявки, кнопки.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            parent: Вкладка «Приём».</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receive_label</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span>
+            <span class="n">parent</span><span class="p">,</span>
+            <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Это устройство: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">, HTTP-порт </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">http_port</span><span class="si">}</span><span class="s2">, "</span>
+                 <span class="sa">f</span><span class="s2">"папка: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">receiver</span><span class="o">.</span><span class="n">folder</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">receive_label</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">LabelFrame</span><span class="p">(</span><span class="n">parent</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Входящие файлы"</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">rowconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">Listbox</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">height</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">exportselection</span><span class="o">=</span><span class="kc">False</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">columnspan</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">bind</span><span class="p">(</span>
+            <span class="s2">"&lt;&lt;ListboxSelect&gt;&gt;"</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">event</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">accept_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Принять"</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">decide</span><span class="p">(</span><span class="n">accept</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">accept_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"e"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">decline_button</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Button</span><span class="p">(</span>
+            <span class="n">frame</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Отклонить"</span><span class="p">,</span>
+            <span class="n">command</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">decide</span><span class="p">(</span><span class="n">accept</span><span class="o">=</span><span class="kc">False</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">decline_button</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+        <span class="n">hint</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">Label</span><span class="p">(</span>
+            <span class="n">parent</span><span class="p">,</span>
+            <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Отправитель ждёт решения </span><span class="si">{</span><span class="n">client</span><span class="o">.</span><span class="n">DECISION_TIMEOUT</span><span class="si">}</span><span class="s2"> с, "</span>
+                 <span class="sa">f</span><span class="s2">"потом отменяет заявку."</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">hint</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"w"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.build_log">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.build_log">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">build_log</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Создаёт общий журнал отправки и приёма под вкладками."""</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">ttk</span><span class="o">.</span><span class="n">LabelFrame</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="s2">"Журнал"</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">,</span> <span class="n">padx</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">pady</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columnconfigure</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">weight</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span> <span class="o">=</span> <span class="n">ScrolledText</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">height</span><span class="o">=</span><span class="mi">6</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="n">row</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">column</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">sticky</span><span class="o">=</span><span class="s2">"nsew"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.start">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.start">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">start</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Запускает сервер приёма, обнаружение устройств и опрос очередей."""</span>
+        <span class="n">app</span> <span class="o">=</span> <span class="n">server</span><span class="o">.</span><span class="n">create_app</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">receiver</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">inbox</span><span class="p">)</span>
+        <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span>
+            <span class="n">target</span><span class="o">=</span><span class="n">run_receiver</span><span class="p">,</span>
+            <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">app</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">http_port</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">udp_port</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+                  <span class="bp">self</span><span class="o">.</span><span class="n">inbox</span><span class="p">),</span>
+            <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span>
+            <span class="n">target</span><span class="o">=</span><span class="n">discovery</span><span class="o">.</span><span class="n">discover_servers</span><span class="p">,</span>
+            <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">stop_discovery</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">discovery_updates</span><span class="p">,</span>
+                  <span class="bp">self</span><span class="o">.</span><span class="n">udp_port</span><span class="p">),</span>
+            <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">after</span><span class="p">(</span><span class="n">POLL_MS</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">poll_queues</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.write_log">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.write_log">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">write_log</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Добавляет строку в конец журнала.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            text: Строка для журнала.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">NORMAL</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">,</span> <span class="n">text</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span><span class="o">.</span><span class="n">see</span><span class="p">(</span><span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">log</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.selected_device">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.selected_device">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">selected_device</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Возвращает выбранное в списке устройство.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Пара ``(IP-адрес, http_port)`` или ``None``, если ничего</span>
+<span class="sd">            не выбрано.</span>
+<span class="sd">        """</span>
+        <span class="n">selection</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">curselection</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">selection</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">[</span><span class="n">selection</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.selected_incoming">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.selected_incoming">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">selected_incoming</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">server</span><span class="o">.</span><span class="n">Transfer</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Возвращает выбранную входящую заявку.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Заявка или ``None``, если ничего не выбрано.</span>
+<span class="sd">        """</span>
+        <span class="n">selection</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">curselection</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">selection</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">incoming</span><span class="p">[</span><span class="n">selection</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.refresh_buttons">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.refresh_buttons">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">refresh_buttons</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Включает и выключает кнопки по текущему состоянию окна.</span>
+
+<span class="sd">        Отправить можно, когда выбраны устройство и хотя бы один файл</span>
+<span class="sd">        и отправка ещё не идёт. Во время отправки список файлов</span>
+<span class="sd">        менять нельзя, зато можно её отменить. Принять или отклонить</span>
+<span class="sd">        можно выбранную входящую заявку.</span>
+<span class="sd">        """</span>
+        <span class="n">ready</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_device</span><span class="p">()</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">)</span>
+        <span class="n">idle</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span> <span class="k">else</span> <span class="n">tk</span><span class="o">.</span><span class="n">NORMAL</span>
+        <span class="k">for</span> <span class="n">button</span> <span class="ow">in</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">add_button</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">remove_button</span><span class="p">,</span>
+                       <span class="bp">self</span><span class="o">.</span><span class="n">clear_button</span><span class="p">):</span>
+            <span class="n">button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">idle</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">ready</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">send_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">NORMAL</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">send_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span><span class="o">.</span><span class="n">is_set</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cancel_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">NORMAL</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cancel_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_incoming</span><span class="p">()</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">decision</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">DISABLED</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">decision</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">NORMAL</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">accept_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">decision</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">decline_button</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">state</span><span class="o">=</span><span class="n">decision</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.update_devices">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.update_devices">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">update_devices</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">servers</span><span class="p">:</span> <span class="n">discovery</span><span class="o">.</span><span class="n">Servers</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Показывает новый снимок устройств, сохраняя выбор.</span>
+
+<span class="sd">        Если выбранное устройство пропало из сети, выбор снимается.</span>
+<span class="sd">        Это устройство тоже отвечает на поиск, поэтому оно помечается</span>
+<span class="sd">        в списке: отправить файл самому себе можно, но легко перепутать.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            servers: Словарь устройств из ``discovery``.</span>
+<span class="sd">        """</span>
+        <span class="n">selected</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_device</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">devices</span> <span class="o">=</span> <span class="n">servers</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span> <span class="o">=</span> <span class="n">sorted_devices</span><span class="p">(</span><span class="n">servers</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">:</span>
+            <span class="n">name</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">servers</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">"name"</span><span class="p">])</span>
+            <span class="n">label</span> <span class="o">=</span> <span class="n">device_label</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="ow">and</span> <span class="n">key</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">http_port</span><span class="p">:</span>
+                <span class="n">label</span> <span class="o">+=</span> <span class="s2">" — это устройство"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">,</span> <span class="n">label</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">selected</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device_list</span><span class="o">.</span><span class="n">selection_set</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">selected</span><span class="p">))</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">:</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Найдено устройств: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device_keys</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="s2">"Поиск устройств…"</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">devices_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="n">text</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.refresh_files">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.refresh_files">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">refresh_files</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Перерисовывает список выбранных файлов."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file_list</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">file_list</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">,</span> <span class="n">describe_file</span><span class="p">(</span><span class="n">path</span><span class="p">))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.add_files">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.add_files">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">add_files</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Открывает диалог выбора файлов и добавляет их в список.</span>
+
+<span class="sd">        Уже добавленные файлы повторно не добавляются.</span>
+<span class="sd">        """</span>
+        <span class="n">names</span> <span class="o">=</span> <span class="n">filedialog</span><span class="o">.</span><span class="n">askopenfilenames</span><span class="p">(</span>
+            <span class="n">parent</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Выберите файлы для отправки"</span>
+        <span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">names</span><span class="p">:</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">path</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_files</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.remove_files">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.remove_files">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">remove_files</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Убирает из списка выделенные файлы."""</span>
+        <span class="n">selection</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">file_list</span><span class="o">.</span><span class="n">curselection</span><span class="p">())</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">files</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">path</span> <span class="k">for</span> <span class="n">index</span><span class="p">,</span> <span class="n">path</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">index</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">selection</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_files</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.clear_files">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.clear_files">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">clear_files</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Очищает список файлов."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">files</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_files</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.refresh_incoming">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.refresh_incoming">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">refresh_incoming</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Сверяет список входящих заявок с сервером.</span>
+
+<span class="sd">        Заявки берутся из ``receiver.pending()``, поэтому заявка,</span>
+<span class="sd">        которую отправитель отменил или которая уже решена, сразу</span>
+<span class="sd">        пропадает из списка. Выбор сохраняется по номеру заявки.</span>
+<span class="sd">        На вкладке «Приём» показывается число ожидающих заявок.</span>
+<span class="sd">        """</span>
+        <span class="n">pending</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">receiver</span><span class="o">.</span><span class="n">pending</span><span class="p">()</span>
+        <span class="n">new_ids</span> <span class="o">=</span> <span class="p">[</span><span class="n">card</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">card</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">new_ids</span> <span class="o">==</span> <span class="p">[</span><span class="n">card</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">card</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">incoming</span><span class="p">]:</span>
+            <span class="k">return</span>
+        <span class="n">selected</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_incoming</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming</span> <span class="o">=</span> <span class="n">pending</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">card</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">tk</span><span class="o">.</span><span class="n">END</span><span class="p">,</span> <span class="n">incoming_label</span><span class="p">(</span><span class="n">card</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">selected</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">selected</span><span class="o">.</span><span class="n">id</span> <span class="ow">in</span> <span class="n">new_ids</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">incoming_list</span><span class="o">.</span><span class="n">selection_set</span><span class="p">(</span><span class="n">new_ids</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">selected</span><span class="o">.</span><span class="n">id</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">pending</span><span class="p">:</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Приём (</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">pending</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="s2">"Приём"</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">notebook</span><span class="o">.</span><span class="n">tab</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">receive_tab</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="n">text</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.decide">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.decide">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">decide</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">accept</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Принимает или отклоняет выбранную входящую заявку.</span>
+
+<span class="sd">        Если отправитель успел отменить заявку, сервер не даст</span>
+<span class="sd">        принять решение, и в журнал попадёт причина (PROTOCOL.md, §5.5).</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            accept: ``True`` — принять файл, ``False`` — отклонить.</span>
+<span class="sd">        """</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_incoming</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">receiver</span><span class="o">.</span><span class="n">decide</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">accept</span><span class="o">=</span><span class="n">accept</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">ProtocolError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">accept</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2">: принят, ждём загрузку"</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2">: отклонён"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_incoming</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.handle_incoming">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.handle_incoming">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">handle_incoming</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">server</span><span class="o">.</span><span class="n">Transfer</span> <span class="o">|</span> <span class="n">ReceiveError</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Обрабатывает сообщение сервера приёма.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            item: Новая заявка (статус ``pending``), сохранённый файл</span>
+<span class="sd">                (статус ``completed``) или ошибка запуска приёма.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReceiveError</span><span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">receive_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Ошибка: </span><span class="si">{</span><span class="n">item</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Ошибка: </span><span class="si">{</span><span class="n">item</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">item</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"completed"</span><span class="p">:</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">saved_path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">receiver</span><span class="o">.</span><span class="n">folder</span><span class="p">,</span> <span class="n">item</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Принят файл </span><span class="si">{</span><span class="n">item</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Входящий запрос: </span><span class="si">{</span><span class="n">incoming_label</span><span class="p">(</span><span class="n">item</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">bell</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.poll_queues">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.poll_queues">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">poll_queues</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Забирает сообщения фоновых потоков и обновляет окно.</span>
+
+<span class="sd">        Вызывается таймером tkinter раз в ``POLL_MS`` миллисекунд</span>
+<span class="sd">        и сам планирует следующий вызов.</span>
+<span class="sd">        """</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">update</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">discovery_updates</span><span class="o">.</span><span class="n">get_nowait</span><span class="p">()</span>
+            <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">update</span><span class="p">,</span> <span class="n">DiscoveryError</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">devices_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span>
+                    <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Ошибка обнаружения: </span><span class="si">{</span><span class="n">update</span><span class="si">}</span><span class="s2">"</span>
+                <span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">update_devices</span><span class="p">(</span><span class="n">update</span><span class="p">)</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">item</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">inbox</span><span class="o">.</span><span class="n">get_nowait</span><span class="p">()</span>
+            <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">handle_incoming</span><span class="p">(</span><span class="n">item</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_incoming</span><span class="p">()</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">event</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">events</span><span class="o">.</span><span class="n">get_nowait</span><span class="p">()</span>
+            <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">handle_event</span><span class="p">(</span><span class="n">event</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">after</span><span class="p">(</span><span class="n">POLL_MS</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">poll_queues</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.handle_event">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.handle_event">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">handle_event</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">event</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Обновляет окно по сообщению потока отправки.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            event: Кортеж, первый элемент которого — вид сообщения</span>
+<span class="sd">                (см. ``send_files``).</span>
+<span class="sd">        """</span>
+        <span class="k">match</span> <span class="n">event</span><span class="p">:</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"file"</span><span class="p">,</span> <span class="n">number</span><span class="p">,</span> <span class="n">count</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">file_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span>
+                    <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Файл </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2"> из </span><span class="si">{</span><span class="n">count</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
+                <span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">progress</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">progress_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"stage"</span><span class="p">,</span> <span class="n">text</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">stage_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="n">text</span><span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"progress"</span><span class="p">,</span> <span class="n">sent</span><span class="p">,</span> <span class="n">total</span><span class="p">):</span>
+                <span class="n">percent</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">sent</span> <span class="o">*</span> <span class="mi">100</span> <span class="o">//</span> <span class="nb">max</span><span class="p">(</span><span class="n">total</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="mi">100</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">progress</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">value</span><span class="o">=</span><span class="n">percent</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">progress_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span>
+                    <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">percent</span><span class="si">}</span><span class="s2"> % (</span><span class="si">{</span><span class="n">format_size</span><span class="p">(</span><span class="n">sent</span><span class="p">)</span><span class="si">}</span><span class="s2"> "</span>
+                         <span class="sa">f</span><span class="s2">"из </span><span class="si">{</span><span class="n">format_size</span><span class="p">(</span><span class="n">total</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span>
+                <span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"done"</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">progress</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">value</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: отправлен"</span><span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"failed"</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">text</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: ошибка: </span><span class="si">{</span><span class="n">text</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"cancelled"</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: отправка отменена"</span><span class="p">)</span>
+            <span class="k">case</span> <span class="p">(</span><span class="s2">"finished"</span><span class="p">,</span> <span class="n">sent_count</span><span class="p">,</span> <span class="n">count</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">sending</span> <span class="o">=</span> <span class="kc">False</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">stage_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span>
+                    <span class="n">text</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Готово: отправлено </span><span class="si">{</span><span class="n">sent_count</span><span class="si">}</span><span class="s2"> из </span><span class="si">{</span><span class="n">count</span><span class="si">}</span><span class="s2">"</span>
+                <span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.start_sending">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.start_sending">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">start_sending</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Запускает отправку выбранных файлов в отдельном потоке.</span>
+
+<span class="sd">        Поток обычный, не фоновый (``daemon=False``): если окно закроют</span>
+<span class="sd">        во время отправки, Python дождётся, пока ``client.send_file``</span>
+<span class="sd">        отменит заявку на сервере, и только потом завершится.</span>
+<span class="sd">        """</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">selected_device</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">files</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="n">name</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">devices</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">"name"</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">write_log</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Отправка на </span><span class="si">{</span><span class="n">device_label</span><span class="p">(</span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sending</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">thread</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span>
+            <span class="n">target</span><span class="o">=</span><span class="n">send_files</span><span class="p">,</span>
+            <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">make_base_url</span><span class="p">(</span><span class="n">key</span><span class="p">),</span> <span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">),</span> <span class="bp">self</span><span class="o">.</span><span class="n">events</span><span class="p">,</span>
+                  <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="n">thread</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.cancel_sending">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.cancel_sending">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">cancel_sending</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Отменяет отправку по кнопке «Отменить».</span>
+
+<span class="sd">        Окно только ставит событие отмены. ``client.send_file`` замечает</span>
+<span class="sd">        его между этапами, в цикле ожидания решения и при чтении</span>
+<span class="sd">        очередной части файла, отменяет заявку на сервере и бросает</span>
+<span class="sd">        ``TransferCancelledError``.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span><span class="o">.</span><span class="n">set</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stage_label</span><span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="s2">"Отмена…"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">refresh_buttons</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="DropletApp.close">
+<a class="viewcode-back" href="../gui.html#gui.DropletApp.close">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">confirm</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Закрывает окно и останавливает фоновые потоки.</span>
+
+<span class="sd">        Если идёт отправка, сначала спрашивает подтверждение и отменяет</span>
+<span class="sd">        её. Поток отправки сам отменит заявку на сервере до выхода</span>
+<span class="sd">        из программы.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            confirm: Спрашивать ли подтверждение, если идёт отправка.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">sending</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">confirm</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">messagebox</span><span class="o">.</span><span class="n">askyesno</span><span class="p">(</span>
+                <span class="s2">"Droplet"</span><span class="p">,</span> <span class="s2">"Отправка ещё идёт. Прервать её и выйти?"</span><span class="p">,</span>
+                <span class="n">parent</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">,</span>
+            <span class="p">):</span>
+                <span class="k">return</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cancel_event</span><span class="o">.</span><span class="n">set</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stop_discovery</span><span class="o">.</span><span class="n">set</span><span class="p">()</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">after_cancel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">poll_job</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">destroy</span><span class="p">()</span></div>
+</div>
+
+
+
+<div class="viewcode-block" id="main">
+<a class="viewcode-back" href="../gui.html#gui.main">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Точка входа: открывает окно и ждёт, пока его закроют.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Список аргументов без имени программы. Если ``None``,</span>
+<span class="sd">            берутся аргументы, с которыми запущена программа.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Код завершения: 0 при успехе, 1 если окно не удалось открыть.</span>
+<span class="sd">    """</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">root</span> <span class="o">=</span> <span class="n">tk</span><span class="o">.</span><span class="n">Tk</span><span class="p">()</span>
+    <span class="k">except</span> <span class="n">tk</span><span class="o">.</span><span class="n">TclError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Ошибка: не удалось открыть окно: </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">1</span>
+    <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">"werkzeug"</span><span class="p">)</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">WARNING</span><span class="p">)</span>
+    <span class="n">app</span> <span class="o">=</span> <span class="n">DropletApp</span><span class="p">(</span><span class="n">root</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">udp_port</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">port</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">folder</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">root</span><span class="o">.</span><span class="n">mainloop</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+        <span class="n">app</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">confirm</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="k">return</span> <span class="mi">0</span></div>
+
+
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
+    <span class="n">sys</span><span class="o">.</span><span class="n">exit</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../index.html">Documentation overview</a><ul>
+  <li><a href="index.html">Код модуля</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>
