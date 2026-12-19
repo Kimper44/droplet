@@ -246,6 +246,37 @@ def test_main_missing_file(tmp_path, capsys):
     assert "Ошибка" in capsys.readouterr().err
 
 
+def test_main_one_file_failed(monkeypatch, capsys):
+    def fake_send(base_url, path):
+        if path.name == "bad.txt":
+            raise TransferDeclinedError("получатель отклонил файл")
+
+    monkeypatch.setattr(client, "send_with_progress", fake_send)
+
+    code = client.main(
+        ["bad.txt", "good.txt", "--to", "198.51.100.50:8000"]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Ошибка: получатель отклонил файл" in captured.err
+    assert "Отправлено файлов: 1 из 2" in captured.out
+
+
+def test_main_interrupted(monkeypatch, capsys):
+    calls = []
+
+    def fake_send(base_url, path):
+        calls.append(path.name)
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(client, "send_with_progress", fake_send)
+
+    code = client.main(["a.txt", "b.txt", "--to", "198.51.100.50:8000"])
+    assert code == 1
+    assert calls == ["a.txt"]
+    assert "Отправка прервана" in capsys.readouterr().err
+
+
 def test_error_text_ok():
     response = fake_response(400, json={"error": "некорректное имя"})
     assert client.error_text(response) == "некорректное имя"
@@ -678,3 +709,30 @@ def test_send_file_keyboard_interrupt(sample_file, sleeps, monkeypatch):
         client.send_file(BASE_URL, sample_file)
     methods = [call.request.method for call in responses.calls]
     assert methods == ["POST", "GET", "DELETE"]
+
+
+@responses.activate
+def test_send_with_progress_ok(sample_file, sleeps, capsys):
+    mock_offer("accepted")
+    responses.put(
+        CARD_URL + "/content",
+        status=201,
+        json={"status": "completed"},
+    )
+    client.send_with_progress(BASE_URL, sample_file)
+    err = capsys.readouterr().err
+    assert "100%" in err
+    assert "Отправка…" in err
+
+
+@responses.activate
+def test_send_with_progress_declined(sample_file, sleeps):
+    mock_offer("declined")
+    with pytest.raises(TransferDeclinedError):
+        client.send_with_progress(BASE_URL, sample_file)
+
+
+@responses.activate
+def test_send_with_progress_missing_file(tmp_path):
+    with pytest.raises(FileReadError):
+        client.send_with_progress(BASE_URL, tmp_path / "none.txt")
