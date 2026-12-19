@@ -19,7 +19,7 @@ def test_create_discovery_socket_ok():
         assert isinstance(sock, socket.socket)
         assert sock.family == socket.AF_INET
         assert sock.type == socket.SOCK_DGRAM
-        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST) == 1
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST) != 0
     finally:
         sock.close()
 
