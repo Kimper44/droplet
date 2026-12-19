@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Клиент: отправка файлов (client.py) &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+    <script src="_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="genindex.html" />
+    <link rel="search" title="Поиск" href="search.html" />
+    <link rel="next" title="Сервер: приём файлов (server.py)" href="server.html" />
+    <link rel="prev" title="Droplet — документация к коду" href="index.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="module-client">
+<span id="client-py"></span><h1>Клиент: отправка файлов (client.py)<a class="headerlink" href="#module-client" title="Ссылка на этот заголовок">¶</a></h1>
+<p>Клиент Droplet: отправка файлов на устройство в локальной сети.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="client.parse_address">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">parse_address</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">address</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/client.html#parse_address"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.parse_address" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Разбирает адрес получателя вида «IPv4-адрес:порт».</p>
+<p>Пробелы в начале и в конце адреса игнорируются.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>address</strong> – Адрес в формате «IPv4-адрес:порт»,
+например <code class="docutils literal notranslate"><span class="pre">&quot;198.51.100.15:8000&quot;</span></code>.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Кортеж <code class="docutils literal notranslate"><span class="pre">(хост,</span> <span class="pre">порт)</span></code>, где хост — IPv4-адрес в виде строки,
+а порт — целое число.</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если в адресе нет ровно одного двоеточия,
+    не указан хост, хост не является корректным IPv4-адресом,
+    не указан порт либо порт не является числом от 1 до 65535.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.file_sha256">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">file_sha256</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/client.html#file_sha256"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.file_sha256" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Вычисляет контрольную сумму SHA-256 файла.</p>
+<p>Файл читается частями размером CHUNK_SIZE, поэтому функция
+подходит и для больших файлов.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>path</strong> – Путь к файлу (строка или Path).</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Контрольная сумма в виде строки из 64 шестнадцатеричных символов.</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.FileReadError" title="errors.FileReadError"><strong>FileReadError</strong></a> – Если файл не существует, является папкой
+    или не может быть прочитан.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.parse_args">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">parse_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Namespace</span></span></span><a class="reference internal" href="_modules/client.html#parse_args"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.parse_args" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Разбирает аргументы командной строки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>argv</strong> – Список аргументов без имени программы. Если <code class="docutils literal notranslate"><span class="pre">None</span></code>,
+берутся аргументы, с которыми запущена программа.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Объект с полями <code class="docutils literal notranslate"><span class="pre">files</span></code> (список путей)
+и <code class="docutils literal notranslate"><span class="pre">to</span></code> (адрес получателя в формате «IPv4-адрес:порт»).</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>SystemExit</strong> – Если аргументы указаны неверно — код 2, или если запрошена
+    справка <code class="docutils literal notranslate"><span class="pre">-h</span></code> — код 0. Перед выходом argparse сам печатает
+    сообщение в консоль.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.error_text">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">error_text</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">response</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Response</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/client.html#error_text"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.error_text" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Достаёт текст ошибки из тела ответа сервера.</p>
+<p>По протоколу тело ответа с ошибкой имеет вид <code class="docutils literal notranslate"><span class="pre">{&quot;error&quot;:</span> <span class="pre">&quot;текст&quot;}</span></code>.
+Если тело не JSON или в нём нет строки <code class="docutils literal notranslate"><span class="pre">error</span></code>, возвращается
+запасной текст с кодом ответа.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>response</strong> – Ответ сервера с кодом ошибки.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Текст ошибки для пользователя.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.check_response">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">check_response</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">response</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Response</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#check_response"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.check_response" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет ответ сервера и бросает исключение, если это ошибка.</p>
+<p>Успешный ответ (код меньше 400) пропускается без изменений.
+Для кодов 404, 422 и 507 бросаются отдельные исключения с текстом
+из протокола, для остальных кодов ошибок — <code class="docutils literal notranslate"><span class="pre">ServerError</span></code> с текстом
+из поля <code class="docutils literal notranslate"><span class="pre">error</span></code> тела ответа.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>response</strong> – Ответ сервера на HTTP-запрос клиента.</p>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если сервер ответил 404.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если сервер ответил 422.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – Если сервер ответил 507.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ServerError" title="errors.ServerError"><strong>ServerError</strong></a> – Если сервер ответил другим кодом 4xx или 5xx.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.create_transfer">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">create_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">base_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sha256</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/client.html#create_transfer"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.create_transfer" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт на сервере заявку на передачу файла.</p>
+<p>Отправляет <code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">/transfers</span></code> с именем, размером и SHA-256 файла
+и возвращает полный адрес созданной заявки из заголовка <code class="docutils literal notranslate"><span class="pre">Location</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>base_url</strong> – Адрес сервера вида <code class="docutils literal notranslate"><span class="pre">http://IPv4:порт</span></code>.</p></li>
+<li><p><strong>path</strong> – Путь к отправляемому файлу.</p></li>
+<li><p><strong>sha256</strong> – Контрольная сумма файла, вычисленная заранее.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Полный адрес заявки, например
+<code class="docutils literal notranslate"><span class="pre">http://198.51.100.15:8000/transfers/&lt;id&gt;</span></code>.</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.FileReadError" title="errors.FileReadError"><strong>FileReadError</strong></a> – Если не удалось определить размер файла.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ConnectionLostError" title="errors.ConnectionLostError"><strong>ConnectionLostError</strong></a> – Если сервер недоступен, истёк тайм-аут
+    или соединение оборвалось.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если в ответе нет заголовка <code class="docutils literal notranslate"><span class="pre">Location</span></code>.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – Если у получателя не хватает места (507).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ServerError" title="errors.ServerError"><strong>ServerError</strong></a> – Если сервер ответил другой ошибкой 4xx или 5xx.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.read_status">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">read_status</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">response</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Response</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/client.html#read_status"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.read_status" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Достаёт статус заявки из карточки в теле ответа сервера.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>response</strong> – Успешный ответ сервера с карточкой заявки.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Статус заявки, например <code class="docutils literal notranslate"><span class="pre">&quot;pending&quot;</span></code> или <code class="docutils literal notranslate"><span class="pre">&quot;accepted&quot;</span></code>.</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если тело не JSON-объект или в нём нет
+    строкового поля <code class="docutils literal notranslate"><span class="pre">status</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.cancel_transfer">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">cancel_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="reference internal" href="_modules/client.html#cancel_transfer"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.cancel_transfer" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отменяет заявку на передачу файла.</p>
+<p>Отправляет <code class="docutils literal notranslate"><span class="pre">DELETE</span></code> на адрес заявки. Ошибки сети и ответы
+с кодом ошибки не пробрасываются.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>card_url</strong> – Полный адрес заявки, который вернула
+<code class="docutils literal notranslate"><span class="pre">create_transfer</span></code>.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">True</span></code>, если сервер подтвердил отмену, иначе <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.wait_for_decision">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">wait_for_decision</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cancel_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#wait_for_decision"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.wait_for_decision" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Ждёт, пока получатель примет или отклонит заявку.</p>
+<p>Статус заявки запрашивается раз в <code class="docutils literal notranslate"><span class="pre">POLL_INTERVAL</span></code> секунд.
+Если за <code class="docutils literal notranslate"><span class="pre">DECISION_TIMEOUT</span></code> секунд решения нет, заявка
+отменяется.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>card_url</strong> – Полный адрес заявки, который вернула
+<code class="docutils literal notranslate"><span class="pre">create_transfer</span></code>.</p></li>
+<li><p><strong>cancel_event</strong> – Событие отмены или <code class="docutils literal notranslate"><span class="pre">None</span></code>.
+Проверяется перед каждым запросом статуса.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.TransferCancelledError" title="errors.TransferCancelledError"><strong>TransferCancelledError</strong></a> – Если отправку отменили во время ожидания.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferDeclinedError" title="errors.TransferDeclinedError"><strong>TransferDeclinedError</strong></a> – Если получатель отклонил файл.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.NoResponseError" title="errors.NoResponseError"><strong>NoResponseError</strong></a> – Если получатель не ответил вовремя.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если сервер вернул некорректную карточку
+    или статус.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ConnectionLostError" title="errors.ConnectionLostError"><strong>ConnectionLostError</strong></a> – Если пропала связь с сервером.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если заявка не найдена (404).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ServerError" title="errors.ServerError"><strong>ServerError</strong></a> – Если сервер ответил другой ошибкой.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="client.ProgressReader">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">ProgressReader</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">file</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">BinaryIO</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">on_progress</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/client.html#ProgressReader"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.ProgressReader" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
+<p>Обёртка над файлом для отправки по частям с прогрессом.</p>
+<p>requests читает тело запроса методом <code class="docutils literal notranslate"><span class="pre">read</span></code> и берёт
+<code class="docutils literal notranslate"><span class="pre">Content-Length</span></code> из <code class="docutils literal notranslate"><span class="pre">len()</span></code>, поэтому файл отправляется
+частями и не загружается в память целиком.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="client.ProgressReader.file">
+<span class="sig-name descname"><span class="pre">file</span></span><a class="headerlink" href="#client.ProgressReader.file" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Файл, открытый на чтение в двоичном режиме.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="client.ProgressReader.size">
+<span class="sig-name descname"><span class="pre">size</span></span><a class="headerlink" href="#client.ProgressReader.size" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Размер файла в байтах.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="client.ProgressReader.on_progress">
+<span class="sig-name descname"><span class="pre">on_progress</span></span><a class="headerlink" href="#client.ProgressReader.on_progress" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Функция, которой передаётся число байтов,
+прочитанных за очередной вызов <code class="docutils literal notranslate"><span class="pre">read</span></code>, или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="client.ProgressReader.read">
+<span class="sig-name descname"><span class="pre">read</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">-1</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bytes</span></span></span><a class="reference internal" href="_modules/client.html#ProgressReader.read"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.ProgressReader.read" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Читает очередную часть файла и сообщает о прогрессе.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>size</strong> – Сколько байтов прочитать. Значение меньше нуля или
+больше <code class="docutils literal notranslate"><span class="pre">CHUNK_SIZE</span></code> заменяется на <code class="docutils literal notranslate"><span class="pre">CHUNK_SIZE</span></code>.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Прочитанные байты. Пустая строка байтов означает конец файла.</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.upload_content">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">upload_content</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">on_progress</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#upload_content"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.upload_content" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Загружает содержимое файла на сервер по принятой заявке.</p>
+<p>Отправляет <code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/transfers/&lt;id&gt;/content</span></code>. Файл читается
+частями через <code class="docutils literal notranslate"><span class="pre">ProgressReader</span></code>, поэтому не загружается
+в память целиком.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>card_url</strong> – Полный адрес заявки, который вернула
+<code class="docutils literal notranslate"><span class="pre">create_transfer</span></code>.</p></li>
+<li><p><strong>path</strong> – Путь к отправляемому файлу.</p></li>
+<li><p><strong>on_progress</strong> – Функция, которой передаётся число отправленных
+байтов после каждой части, или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.FileReadError" title="errors.FileReadError"><strong>FileReadError</strong></a> – Если файл не удалось открыть или прочитать.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ConnectionLostError" title="errors.ConnectionLostError"><strong>ConnectionLostError</strong></a> – Если сервер недоступен, истёк тайм-аут
+    или соединение оборвалось.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если заявка не найдена (404).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если SHA-256 не совпала на сервере (422).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – Если у получателя не хватило места (507).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ServerError" title="errors.ServerError"><strong>ServerError</strong></a> – Если сервер ответил другой ошибкой 4xx или 5xx.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если после загрузки статус не <code class="docutils literal notranslate"><span class="pre">completed</span></code>.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.check_cancelled">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">check_cancelled</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">cancel_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#check_cancelled"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.check_cancelled" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет, не отменена ли отправка.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>cancel_event</strong> – Событие отмены или <code class="docutils literal notranslate"><span class="pre">None</span></code>, если отменять
+отправку некому.</p>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="errors.html#errors.TransferCancelledError" title="errors.TransferCancelledError"><strong>TransferCancelledError</strong></a> – Если событие отмены установлено.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.start_stage">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">start_stage</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">text</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">on_stage</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cancel_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#start_stage"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.start_stage" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет отмену и сообщает о начале этапа отправки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>text</strong> – Подпись этапа для пользователя.</p></li>
+<li><p><strong>on_stage</strong> – Функция, которой передаётся подпись этапа, или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+<li><p><strong>cancel_event</strong> – Событие отмены или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="errors.html#errors.TransferCancelledError" title="errors.TransferCancelledError"><strong>TransferCancelledError</strong></a> – Если отправку отменили.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.send_file">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">send_file</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">base_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">on_progress</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">object</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cancel_event</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Event</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">on_stage</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#send_file"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.send_file" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отправляет один файл по сценарию из PROTOCOL.md, §3.</p>
+<p>Считает SHA-256, создаёт заявку, ждёт решения получателя
+и загружает файл. Если после создания заявки что-то пошло
+не так или отправку отменили, заявка отменяется (<code class="docutils literal notranslate"><span class="pre">DELETE</span></code>).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>base_url</strong> – Адрес сервера вида <code class="docutils literal notranslate"><span class="pre">http://IPv4:порт</span></code>.</p></li>
+<li><p><strong>path</strong> – Путь к отправляемому файлу.</p></li>
+<li><p><strong>on_progress</strong> – Функция, которой передаётся число отправленных
+байтов после каждой части, или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+<li><p><strong>cancel_event</strong> – Событие отмены или <code class="docutils literal notranslate"><span class="pre">None</span></code>. Проверяется перед
+каждым этапом, в цикле ожидания решения и при отправке
+каждой части файла.</p></li>
+<li><p><strong>on_stage</strong> – Функция, которой передаётся текст текущего этапа,
+или <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.TransferCancelledError" title="errors.TransferCancelledError"><strong>TransferCancelledError</strong></a> – Если отправку отменили.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.FileReadError" title="errors.FileReadError"><strong>FileReadError</strong></a> – Если файл не удалось прочитать.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferDeclinedError" title="errors.TransferDeclinedError"><strong>TransferDeclinedError</strong></a> – Если получатель отклонил файл.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.NoResponseError" title="errors.NoResponseError"><strong>NoResponseError</strong></a> – Если получатель не ответил вовремя.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ConnectionLostError" title="errors.ConnectionLostError"><strong>ConnectionLostError</strong></a> – Если пропала связь с сервером.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если заявка не найдена (404).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если SHA-256 не совпала на сервере (422).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – Если у получателя мало места (507).</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ServerError" title="errors.ServerError"><strong>ServerError</strong></a> – Если сервер ответил другой ошибкой.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если сервер прислал некорректный ответ.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.send_with_progress">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">send_with_progress</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">base_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/client.html#send_with_progress"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.send_with_progress" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отправляет один файл и показывает в консоли полосу прогресса.</p>
+<p>Полоса подписана именем файла, справа от неё виден текущий этап,
+а заполняется она по мере загрузки файла. С сервером работает
+<code class="docutils literal notranslate"><span class="pre">send_file</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>base_url</strong> – Адрес сервера вида <code class="docutils literal notranslate"><span class="pre">http://IPv4:порт</span></code>.</p></li>
+<li><p><strong>path</strong> – Путь к отправляемому файлу.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.DropletError" title="errors.DropletError"><strong>DropletError</strong></a> – Если файл не удалось отправить. Все подклассы
+    перечислены в описании <code class="docutils literal notranslate"><span class="pre">send_file</span></code>.</p></li>
+<li><p><strong>KeyboardInterrupt</strong> – Если пользователь нажал Ctrl+C. Созданную
+    заявку <code class="docutils literal notranslate"><span class="pre">send_file</span></code> к этому моменту уже отменил.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="client.main">
+<span class="sig-prename descclassname"><span class="pre">client.</span></span><span class="sig-name descname"><span class="pre">main</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">int</span></span></span><a class="reference internal" href="_modules/client.html#main"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#client.main" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Точка входа клиента: отправляет файлы получателю по очереди.</p>
+<p>Ошибка одного файла не останавливает отправку остальных,
+а Ctrl+C останавливает всё. В конце печатает, сколько файлов
+отправлено.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>argv</strong> – Список аргументов без имени программы. Если <code class="docutils literal notranslate"><span class="pre">None</span></code>,
+берутся аргументы, с которыми запущена программа.</p>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>0, если отправлены все файлы, иначе 1.</p>
+</dd>
+<dt class="field-odd">Тип результата<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Код завершения</p>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>SystemExit</strong> – Если аргументы указаны неверно или запрошена
+    справка <code class="docutils literal notranslate"><span class="pre">-h</span></code>. Выход делает argparse.</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Клиент: отправка файлов (client.py)</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#client.parse_address"><code class="docutils literal notranslate"><span class="pre">parse_address()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.file_sha256"><code class="docutils literal notranslate"><span class="pre">file_sha256()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.error_text"><code class="docutils literal notranslate"><span class="pre">error_text()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.check_response"><code class="docutils literal notranslate"><span class="pre">check_response()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.create_transfer"><code class="docutils literal notranslate"><span class="pre">create_transfer()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.read_status"><code class="docutils literal notranslate"><span class="pre">read_status()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.cancel_transfer"><code class="docutils literal notranslate"><span class="pre">cancel_transfer()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.wait_for_decision"><code class="docutils literal notranslate"><span class="pre">wait_for_decision()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.ProgressReader"><code class="docutils literal notranslate"><span class="pre">ProgressReader</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.upload_content"><code class="docutils literal notranslate"><span class="pre">upload_content()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.check_cancelled"><code class="docutils literal notranslate"><span class="pre">check_cancelled()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.start_stage"><code class="docutils literal notranslate"><span class="pre">start_stage()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.send_file"><code class="docutils literal notranslate"><span class="pre">send_file()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.send_with_progress"><code class="docutils literal notranslate"><span class="pre">send_with_progress()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#client.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="index.html" title="предыдущая глава">Droplet — документация к коду</a></li>
+      <li>Next: <a href="server.html" title="следующая глава">Сервер: приём файлов (server.py)</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/client.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>client &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../_static/alabaster.css?v=27fed22d" />
+    <script src="../_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="../genindex.html" />
+    <link rel="search" title="Поиск" href="../search.html" />
+   
+  <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Исходный код client</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Клиент Droplet: отправка файлов на устройство в локальной сети."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">argparse</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">ipaddress</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">http</span><span class="w"> </span><span class="kn">import</span> <span class="n">HTTPStatus</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">BinaryIO</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">urllib.parse</span><span class="w"> </span><span class="kn">import</span> <span class="n">urljoin</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">requests</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tqdm</span><span class="w"> </span><span class="kn">import</span> <span class="n">tqdm</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">errors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ChecksumMismatchError</span><span class="p">,</span>
+    <span class="n">ConnectionLostError</span><span class="p">,</span>
+    <span class="n">DropletError</span><span class="p">,</span>
+    <span class="n">FileReadError</span><span class="p">,</span>
+    <span class="n">InsufficientStorageError</span><span class="p">,</span>
+    <span class="n">NoResponseError</span><span class="p">,</span>
+    <span class="n">ProtocolError</span><span class="p">,</span>
+    <span class="n">ServerError</span><span class="p">,</span>
+    <span class="n">TransferCancelledError</span><span class="p">,</span>
+    <span class="n">TransferDeclinedError</span><span class="p">,</span>
+    <span class="n">TransferNotFoundError</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">CHUNK_SIZE</span> <span class="o">=</span> <span class="mi">64</span> <span class="o">*</span> <span class="mi">1024</span>
+<span class="n">TIMEOUT</span> <span class="o">=</span> <span class="p">(</span><span class="mi">5</span><span class="p">,</span> <span class="mi">30</span><span class="p">)</span>
+<span class="n">POLL_INTERVAL</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="n">DECISION_TIMEOUT</span> <span class="o">=</span> <span class="mi">60</span>
+
+<span class="n">ERRORS_BY_STATUS</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">type</span><span class="p">[</span><span class="n">ServerError</span><span class="p">],</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">HTTPStatus</span><span class="o">.</span><span class="n">NOT_FOUND</span><span class="p">:</span> <span class="p">(</span>
+        <span class="n">TransferNotFoundError</span><span class="p">,</span>
+        <span class="s2">"заявка не найдена (возможно, сервер перезапущен)"</span>
+    <span class="p">),</span>
+    <span class="n">HTTPStatus</span><span class="o">.</span><span class="n">UNPROCESSABLE_CONTENT</span><span class="p">:</span> <span class="p">(</span>
+        <span class="n">ChecksumMismatchError</span><span class="p">,</span>
+        <span class="s2">"контрольная сумма не совпала"</span>
+    <span class="p">),</span>
+    <span class="n">HTTPStatus</span><span class="o">.</span><span class="n">INSUFFICIENT_STORAGE</span><span class="p">:</span> <span class="p">(</span>
+        <span class="n">InsufficientStorageError</span><span class="p">,</span>
+        <span class="s2">"на устройстве получателя недостаточно места"</span>
+    <span class="p">),</span>
+<span class="p">}</span>
+
+
+<div class="viewcode-block" id="parse_address">
+<a class="viewcode-back" href="../client.html#client.parse_address">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_address</span><span class="p">(</span><span class="n">address</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Разбирает адрес получателя вида «IPv4-адрес:порт».</span>
+
+<span class="sd">    Пробелы в начале и в конце адреса игнорируются.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        address: Адрес в формате «IPv4-адрес:порт»,</span>
+<span class="sd">            например ``"198.51.100.15:8000"``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Кортеж ``(хост, порт)``, где хост — IPv4-адрес в виде строки,</span>
+<span class="sd">        а порт — целое число.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если в адресе нет ровно одного двоеточия,</span>
+<span class="sd">            не указан хост, хост не является корректным IPv4-адресом,</span>
+<span class="sd">            не указан порт либо порт не является числом от 1 до 65535.</span>
+<span class="sd">    """</span>
+    <span class="n">address</span> <span class="o">=</span> <span class="n">address</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">address</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s2">":"</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"адрес должен быть в формате «IPv4-адрес:порт», "</span>
+            <span class="sa">f</span><span class="s2">"получено: </span><span class="si">{</span><span class="n">address</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+
+    <span class="n">host</span><span class="p">,</span> <span class="n">port_text</span> <span class="o">=</span> <span class="n">address</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">":"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">host</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"не указан хост в адресе: </span><span class="si">{</span><span class="n">address</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">ipaddress</span><span class="o">.</span><span class="n">IPv4Address</span><span class="p">(</span><span class="n">host</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"некорректный формат IPv4-адреса — </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">port_text</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"не указан порт в адресе: </span><span class="si">{</span><span class="n">address</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">port_text</span><span class="o">.</span><span class="n">isascii</span><span class="p">()</span> <span class="ow">and</span> <span class="n">port_text</span><span class="o">.</span><span class="n">isdigit</span><span class="p">()):</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"некорректный формат порта: </span><span class="si">{</span><span class="n">port_text</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">port_text</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">5</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"порт не может быть длиннее 5 цифр: </span><span class="si">{</span><span class="n">port_text</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="n">port</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">port_text</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">port</span> <span class="o">&lt;=</span> <span class="mi">65535</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"порт вне диапазона 1-65535: </span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">host</span><span class="p">,</span> <span class="n">port</span></div>
+
+
+
+<div class="viewcode-block" id="file_sha256">
+<a class="viewcode-back" href="../client.html#client.file_sha256">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">file_sha256</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Вычисляет контрольную сумму SHA-256 файла.</span>
+
+<span class="sd">    Файл читается частями размером CHUNK_SIZE, поэтому функция</span>
+<span class="sd">    подходит и для больших файлов.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        path: Путь к файлу (строка или Path).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Контрольная сумма в виде строки из 64 шестнадцатеричных символов.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileReadError: Если файл не существует, является папкой</span>
+<span class="sd">            или не может быть прочитан.</span>
+<span class="sd">    """</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="n">FileReadError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"файл не найден: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="n">hasher</span> <span class="o">=</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha256</span><span class="p">()</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">path</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+            <span class="k">while</span> <span class="n">chunk</span> <span class="o">:=</span> <span class="n">f</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">CHUNK_SIZE</span><span class="p">):</span>
+                <span class="n">hasher</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">FileReadError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"не удалось прочитать файл: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+
+    <span class="k">return</span> <span class="n">hasher</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()</span></div>
+
+
+
+<div class="viewcode-block" id="parse_args">
+<a class="viewcode-back" href="../client.html#client.parse_args">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">argparse</span><span class="o">.</span><span class="n">Namespace</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Разбирает аргументы командной строки.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Список аргументов без имени программы. Если ``None``,</span>
+<span class="sd">            берутся аргументы, с которыми запущена программа.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Объект с полями ``files`` (список путей)</span>
+<span class="sd">        и ``to`` (адрес получателя в формате «IPv4-адрес:порт»).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        SystemExit: Если аргументы указаны неверно — код 2, или если запрошена</span>
+<span class="sd">            справка ``-h`` — код 0. Перед выходом argparse сам печатает</span>
+<span class="sd">            сообщение в консоль.</span>
+<span class="sd">    """</span>
+    <span class="n">parser</span> <span class="o">=</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">(</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">"Отправка файлов на устройство Droplet в локальной сети"</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"files"</span><span class="p">,</span> <span class="n">nargs</span><span class="o">=</span><span class="s2">"+"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="n">Path</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"путь к файлам для отправки"</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--to"</span><span class="p">,</span> <span class="n">required</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"адрес получателя в формате «IPv4-адрес:порт»"</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">parser</span><span class="o">.</span><span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="error_text">
+<a class="viewcode-back" href="../client.html#client.error_text">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">error_text</span><span class="p">(</span><span class="n">response</span><span class="p">:</span> <span class="n">requests</span><span class="o">.</span><span class="n">Response</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Достаёт текст ошибки из тела ответа сервера.</span>
+
+<span class="sd">    По протоколу тело ответа с ошибкой имеет вид ``{"error": "текст"}``.</span>
+<span class="sd">    Если тело не JSON или в нём нет строки ``error``, возвращается</span>
+<span class="sd">    запасной текст с кодом ответа.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        response: Ответ сервера с кодом ошибки.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Текст ошибки для пользователя.</span>
+<span class="sd">    """</span>
+    <span class="n">fallback</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"сервер вернул код: </span><span class="si">{</span><span class="n">response</span><span class="o">.</span><span class="n">status_code</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">data</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">json</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">fallback</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">fallback</span>
+    <span class="n">text</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"error"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">text</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+        <span class="k">return</span> <span class="n">fallback</span>
+    <span class="k">return</span> <span class="n">text</span></div>
+
+
+
+<div class="viewcode-block" id="check_response">
+<a class="viewcode-back" href="../client.html#client.check_response">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">check_response</span><span class="p">(</span><span class="n">response</span><span class="p">:</span> <span class="n">requests</span><span class="o">.</span><span class="n">Response</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет ответ сервера и бросает исключение, если это ошибка.</span>
+
+<span class="sd">    Успешный ответ (код меньше 400) пропускается без изменений.</span>
+<span class="sd">    Для кодов 404, 422 и 507 бросаются отдельные исключения с текстом</span>
+<span class="sd">    из протокола, для остальных кодов ошибок — ``ServerError`` с текстом</span>
+<span class="sd">    из поля ``error`` тела ответа.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        response: Ответ сервера на HTTP-запрос клиента.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferNotFoundError: Если сервер ответил 404.</span>
+<span class="sd">        ChecksumMismatchError: Если сервер ответил 422.</span>
+<span class="sd">        InsufficientStorageError: Если сервер ответил 507.</span>
+<span class="sd">        ServerError: Если сервер ответил другим кодом 4xx или 5xx.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">response</span><span class="o">.</span><span class="n">ok</span><span class="p">:</span>
+        <span class="k">return</span>
+    <span class="k">if</span> <span class="n">response</span><span class="o">.</span><span class="n">status_code</span> <span class="ow">in</span> <span class="n">ERRORS_BY_STATUS</span><span class="p">:</span>
+        <span class="n">error_class</span><span class="p">,</span> <span class="n">text</span> <span class="o">=</span> <span class="n">ERRORS_BY_STATUS</span><span class="p">[</span><span class="n">response</span><span class="o">.</span><span class="n">status_code</span><span class="p">]</span>
+        <span class="k">raise</span> <span class="n">error_class</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+    <span class="k">raise</span> <span class="n">ServerError</span><span class="p">(</span><span class="n">error_text</span><span class="p">(</span><span class="n">response</span><span class="p">))</span></div>
+
+
+
+<div class="viewcode-block" id="create_transfer">
+<a class="viewcode-back" href="../client.html#client.create_transfer">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">create_transfer</span><span class="p">(</span><span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">sha256</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Создаёт на сервере заявку на передачу файла.</span>
+
+<span class="sd">    Отправляет ``POST /transfers`` с именем, размером и SHA-256 файла</span>
+<span class="sd">    и возвращает полный адрес созданной заявки из заголовка ``Location``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        base_url: Адрес сервера вида ``http://IPv4:порт``.</span>
+<span class="sd">        path: Путь к отправляемому файлу.</span>
+<span class="sd">        sha256: Контрольная сумма файла, вычисленная заранее.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Полный адрес заявки, например</span>
+<span class="sd">        ``http://198.51.100.15:8000/transfers/&lt;id&gt;``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileReadError: Если не удалось определить размер файла.</span>
+<span class="sd">        ConnectionLostError: Если сервер недоступен, истёк тайм-аут</span>
+<span class="sd">            или соединение оборвалось.</span>
+<span class="sd">        ProtocolError: Если в ответе нет заголовка ``Location``.</span>
+<span class="sd">        InsufficientStorageError: Если у получателя не хватает места (507).</span>
+<span class="sd">        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span>
+    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">FileReadError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"не удалось определить размер файла: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+    <span class="n">offer</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"filename"</span><span class="p">:</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="s2">"size"</span><span class="p">:</span> <span class="n">size</span><span class="p">,</span> <span class="s2">"sha256"</span><span class="p">:</span> <span class="n">sha256</span><span class="p">}</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">post</span><span class="p">(</span>
+            <span class="n">urljoin</span><span class="p">(</span><span class="n">base_url</span><span class="p">,</span> <span class="s2">"/transfers"</span><span class="p">),</span>
+            <span class="n">json</span><span class="o">=</span><span class="n">offer</span><span class="p">,</span>
+            <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="k">except</span> <span class="n">requests</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">RequestException</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ConnectionLostError</span><span class="p">(</span><span class="s2">"разрыв соединения"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+    <span class="n">check_response</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+
+    <span class="n">location</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">headers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Location"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">location</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"сервер не вернул адрес заявки"</span><span class="p">)</span>
+    <span class="n">card_url</span> <span class="o">=</span> <span class="n">urljoin</span><span class="p">(</span><span class="n">base_url</span><span class="p">,</span> <span class="n">location</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">card_url</span></div>
+
+
+
+<div class="viewcode-block" id="read_status">
+<a class="viewcode-back" href="../client.html#client.read_status">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_status</span><span class="p">(</span><span class="n">response</span><span class="p">:</span> <span class="n">requests</span><span class="o">.</span><span class="n">Response</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Достаёт статус заявки из карточки в теле ответа сервера.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        response: Успешный ответ сервера с карточкой заявки.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Статус заявки, например ``"pending"`` или ``"accepted"``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если тело не JSON-объект или в нём нет</span>
+<span class="sd">            строкового поля ``status``.</span>
+<span class="sd">    """</span>
+    <span class="n">message</span> <span class="o">=</span> <span class="s2">"сервер прислал некорректную карточку заявки"</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">json</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="nb">dict</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">),</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">card</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span></div>
+
+
+
+<div class="viewcode-block" id="cancel_transfer">
+<a class="viewcode-back" href="../client.html#client.cancel_transfer">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">cancel_transfer</span><span class="p">(</span><span class="n">card_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отменяет заявку на передачу файла.</span>
+
+<span class="sd">    Отправляет ``DELETE`` на адрес заявки. Ошибки сети и ответы</span>
+<span class="sd">    с кодом ошибки не пробрасываются.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        card_url: Полный адрес заявки, который вернула</span>
+<span class="sd">            ``create_transfer``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        ``True``, если сервер подтвердил отмену, иначе ``False``.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="n">card_url</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT</span><span class="p">)</span>
+        <span class="n">check_response</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="n">requests</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">RequestException</span><span class="p">,</span> <span class="n">ServerError</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">return</span> <span class="kc">True</span></div>
+
+
+
+<div class="viewcode-block" id="wait_for_decision">
+<a class="viewcode-back" href="../client.html#client.wait_for_decision">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">wait_for_decision</span><span class="p">(</span>
+    <span class="n">card_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">cancel_event</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Ждёт, пока получатель примет или отклонит заявку.</span>
+
+<span class="sd">    Статус заявки запрашивается раз в ``POLL_INTERVAL`` секунд.</span>
+<span class="sd">    Если за ``DECISION_TIMEOUT`` секунд решения нет, заявка</span>
+<span class="sd">    отменяется.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        card_url: Полный адрес заявки, который вернула</span>
+<span class="sd">            ``create_transfer``.</span>
+<span class="sd">        cancel_event: Событие отмены или ``None``.</span>
+<span class="sd">            Проверяется перед каждым запросом статуса.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferCancelledError: Если отправку отменили во время ожидания.</span>
+<span class="sd">        TransferDeclinedError: Если получатель отклонил файл.</span>
+<span class="sd">        NoResponseError: Если получатель не ответил вовремя.</span>
+<span class="sd">        ProtocolError: Если сервер вернул некорректную карточку</span>
+<span class="sd">            или статус.</span>
+<span class="sd">        ConnectionLostError: Если пропала связь с сервером.</span>
+<span class="sd">        TransferNotFoundError: Если заявка не найдена (404).</span>
+<span class="sd">        ServerError: Если сервер ответил другой ошибкой.</span>
+<span class="sd">    """</span>
+    <span class="n">deadline</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">+</span> <span class="n">DECISION_TIMEOUT</span>
+
+    <span class="k">while</span> <span class="n">time</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">&lt;</span> <span class="n">deadline</span><span class="p">:</span>
+        <span class="n">check_cancelled</span><span class="p">(</span><span class="n">cancel_event</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">card_url</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">requests</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">RequestException</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ConnectionLostError</span><span class="p">(</span><span class="s2">"разрыв соединения"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+        <span class="n">check_response</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+        <span class="n">status</span> <span class="o">=</span> <span class="n">read_status</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"accepted"</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"declined"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">TransferDeclinedError</span><span class="p">(</span><span class="s2">"получатель отклонил файл"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">status</span> <span class="o">!=</span> <span class="s2">"pending"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"неожиданный статус заявки: </span><span class="si">{</span><span class="n">status</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="n">POLL_INTERVAL</span><span class="p">)</span>
+
+    <span class="n">cancel_transfer</span><span class="p">(</span><span class="n">card_url</span><span class="p">)</span>
+    <span class="k">raise</span> <span class="n">NoResponseError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"получатель не ответил за </span><span class="si">{</span><span class="n">DECISION_TIMEOUT</span><span class="si">}</span><span class="s2"> с"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="ProgressReader">
+<a class="viewcode-back" href="../client.html#client.ProgressReader">[документация]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">ProgressReader</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Обёртка над файлом для отправки по частям с прогрессом.</span>
+
+<span class="sd">    requests читает тело запроса методом ``read`` и берёт</span>
+<span class="sd">    ``Content-Length`` из ``len()``, поэтому файл отправляется</span>
+<span class="sd">    частями и не загружается в память целиком.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        file: Файл, открытый на чтение в двоичном режиме.</span>
+<span class="sd">        size: Размер файла в байтах.</span>
+<span class="sd">        on_progress: Функция, которой передаётся число байтов,</span>
+<span class="sd">            прочитанных за очередной вызов ``read``, или ``None``.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">file</span><span class="p">:</span> <span class="n">BinaryIO</span><span class="p">,</span>
+        <span class="n">size</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">on_progress</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Сохраняет файл, его размер и функцию прогресса.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            file: Файл, открытый на чтение в двоичном режиме.</span>
+<span class="sd">            size: Размер файла в байтах.</span>
+<span class="sd">            on_progress: Функция для сообщения о прогрессе или ``None``.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">file</span> <span class="o">=</span> <span class="n">file</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">size</span> <span class="o">=</span> <span class="n">size</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">on_progress</span> <span class="o">=</span> <span class="n">on_progress</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__len__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Возвращает размер файла для заголовка ``Content-Length``.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Размер файла в байтах.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">size</span>
+
+<div class="viewcode-block" id="ProgressReader.read">
+<a class="viewcode-back" href="../client.html#client.ProgressReader.read">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">read</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Читает очередную часть файла и сообщает о прогрессе.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            size: Сколько байтов прочитать. Значение меньше нуля или</span>
+<span class="sd">                больше ``CHUNK_SIZE`` заменяется на ``CHUNK_SIZE``.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Прочитанные байты. Пустая строка байтов означает конец файла.</span>
+<span class="sd">        """</span>
+        <span class="c1"># read(-1) или слишком большой size прочитали бы весь файл в память,</span>
+        <span class="c1"># поэтому за один раз читаем не больше CHUNK_SIZE.</span>
+        <span class="k">if</span> <span class="n">size</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="n">CHUNK_SIZE</span><span class="p">:</span>
+            <span class="n">size</span> <span class="o">=</span> <span class="n">CHUNK_SIZE</span>
+        <span class="n">chunk</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">file</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">size</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">chunk</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">on_progress</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">on_progress</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">chunk</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">chunk</span></div>
+</div>
+
+
+
+<div class="viewcode-block" id="upload_content">
+<a class="viewcode-back" href="../client.html#client.upload_content">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">upload_content</span><span class="p">(</span>
+    <span class="n">card_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span>
+    <span class="n">on_progress</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Загружает содержимое файла на сервер по принятой заявке.</span>
+
+<span class="sd">    Отправляет ``PUT /transfers/&lt;id&gt;/content``. Файл читается</span>
+<span class="sd">    частями через ``ProgressReader``, поэтому не загружается</span>
+<span class="sd">    в память целиком.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        card_url: Полный адрес заявки, который вернула</span>
+<span class="sd">            ``create_transfer``.</span>
+<span class="sd">        path: Путь к отправляемому файлу.</span>
+<span class="sd">        on_progress: Функция, которой передаётся число отправленных</span>
+<span class="sd">            байтов после каждой части, или ``None``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileReadError: Если файл не удалось открыть или прочитать.</span>
+<span class="sd">        ConnectionLostError: Если сервер недоступен, истёк тайм-аут</span>
+<span class="sd">            или соединение оборвалось.</span>
+<span class="sd">        TransferNotFoundError: Если заявка не найдена (404).</span>
+<span class="sd">        ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).</span>
+<span class="sd">        InsufficientStorageError: Если у получателя не хватило места (507).</span>
+<span class="sd">        ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.</span>
+<span class="sd">        ProtocolError: Если после загрузки статус не ``completed``.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span>
+        <span class="k">with</span> <span class="n">path</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+            <span class="n">reader</span> <span class="o">=</span> <span class="n">ProgressReader</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">on_progress</span><span class="p">)</span>
+            <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">put</span><span class="p">(</span>
+                <span class="n">card_url</span> <span class="o">+</span> <span class="s2">"/content"</span><span class="p">,</span>
+                <span class="n">data</span><span class="o">=</span><span class="n">reader</span><span class="p">,</span>
+                <span class="n">headers</span><span class="o">=</span><span class="p">{</span><span class="s2">"Content-Type"</span><span class="p">:</span> <span class="s2">"application/octet-stream"</span><span class="p">},</span>
+                <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT</span><span class="p">,</span>
+            <span class="p">)</span>
+    <span class="k">except</span> <span class="n">requests</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">RequestException</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ConnectionLostError</span><span class="p">(</span><span class="s2">"разрыв соединения"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">FileReadError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"не удалось прочитать файл: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">err</span>
+
+    <span class="n">check_response</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+    <span class="n">status</span> <span class="o">=</span> <span class="n">read_status</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">status</span> <span class="o">!=</span> <span class="s2">"completed"</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"неожиданный статус после загрузки: </span><span class="si">{</span><span class="n">status</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="check_cancelled">
+<a class="viewcode-back" href="../client.html#client.check_cancelled">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">check_cancelled</span><span class="p">(</span><span class="n">cancel_event</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет, не отменена ли отправка.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        cancel_event: Событие отмены или ``None``, если отменять</span>
+<span class="sd">            отправку некому.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferCancelledError: Если событие отмены установлено.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">cancel_event</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">cancel_event</span><span class="o">.</span><span class="n">is_set</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="n">TransferCancelledError</span><span class="p">(</span><span class="s2">"отправка отменена"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="start_stage">
+<a class="viewcode-back" href="../client.html#client.start_stage">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">start_stage</span><span class="p">(</span>
+    <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">on_stage</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">cancel_event</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет отмену и сообщает о начале этапа отправки.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        text: Подпись этапа для пользователя.</span>
+<span class="sd">        on_stage: Функция, которой передаётся подпись этапа, или ``None``.</span>
+<span class="sd">        cancel_event: Событие отмены или ``None``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferCancelledError: Если отправку отменили.</span>
+<span class="sd">    """</span>
+    <span class="n">check_cancelled</span><span class="p">(</span><span class="n">cancel_event</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">on_stage</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">on_stage</span><span class="p">(</span><span class="n">text</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="send_file">
+<a class="viewcode-back" href="../client.html#client.send_file">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">send_file</span><span class="p">(</span>
+    <span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span>
+    <span class="n">on_progress</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="nb">object</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">cancel_event</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">on_stage</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отправляет один файл по сценарию из PROTOCOL.md, §3.</span>
+
+<span class="sd">    Считает SHA-256, создаёт заявку, ждёт решения получателя</span>
+<span class="sd">    и загружает файл. Если после создания заявки что-то пошло</span>
+<span class="sd">    не так или отправку отменили, заявка отменяется (``DELETE``).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        base_url: Адрес сервера вида ``http://IPv4:порт``.</span>
+<span class="sd">        path: Путь к отправляемому файлу.</span>
+<span class="sd">        on_progress: Функция, которой передаётся число отправленных</span>
+<span class="sd">            байтов после каждой части, или ``None``.</span>
+<span class="sd">        cancel_event: Событие отмены или ``None``. Проверяется перед</span>
+<span class="sd">            каждым этапом, в цикле ожидания решения и при отправке</span>
+<span class="sd">            каждой части файла.</span>
+<span class="sd">        on_stage: Функция, которой передаётся текст текущего этапа,</span>
+<span class="sd">            или ``None``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferCancelledError: Если отправку отменили.</span>
+<span class="sd">        FileReadError: Если файл не удалось прочитать.</span>
+<span class="sd">        TransferDeclinedError: Если получатель отклонил файл.</span>
+<span class="sd">        NoResponseError: Если получатель не ответил вовремя.</span>
+<span class="sd">        ConnectionLostError: Если пропала связь с сервером.</span>
+<span class="sd">        TransferNotFoundError: Если заявка не найдена (404).</span>
+<span class="sd">        ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).</span>
+<span class="sd">        InsufficientStorageError: Если у получателя мало места (507).</span>
+<span class="sd">        ServerError: Если сервер ответил другой ошибкой.</span>
+<span class="sd">        ProtocolError: Если сервер прислал некорректный ответ.</span>
+<span class="sd">    """</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">progress</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Проверяет отмену и передаёт прогресс дальше.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            count: Сколько байтов прочитано за последний раз.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TransferCancelledError: Если отправку отменили.</span>
+<span class="sd">        """</span>
+        <span class="n">check_cancelled</span><span class="p">(</span><span class="n">cancel_event</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">on_progress</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">on_progress</span><span class="p">(</span><span class="n">count</span><span class="p">)</span>
+
+    <span class="n">start_stage</span><span class="p">(</span><span class="s2">"Вычисление SHA-256…"</span><span class="p">,</span> <span class="n">on_stage</span><span class="p">,</span> <span class="n">cancel_event</span><span class="p">)</span>
+    <span class="n">sha256</span> <span class="o">=</span> <span class="n">file_sha256</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+
+    <span class="n">start_stage</span><span class="p">(</span><span class="s2">"Создание заявки…"</span><span class="p">,</span> <span class="n">on_stage</span><span class="p">,</span> <span class="n">cancel_event</span><span class="p">)</span>
+    <span class="n">card_url</span> <span class="o">=</span> <span class="n">create_transfer</span><span class="p">(</span><span class="n">base_url</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sha256</span><span class="p">)</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">start_stage</span><span class="p">(</span><span class="s2">"Ожидание решения получателя…"</span><span class="p">,</span> <span class="n">on_stage</span><span class="p">,</span> <span class="n">cancel_event</span><span class="p">)</span>
+        <span class="n">wait_for_decision</span><span class="p">(</span><span class="n">card_url</span><span class="p">,</span> <span class="n">cancel_event</span><span class="p">)</span>
+
+        <span class="n">start_stage</span><span class="p">(</span><span class="s2">"Отправка…"</span><span class="p">,</span> <span class="n">on_stage</span><span class="p">,</span> <span class="n">cancel_event</span><span class="p">)</span>
+        <span class="n">upload_content</span><span class="p">(</span><span class="n">card_url</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">progress</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="n">TransferDeclinedError</span><span class="p">,</span> <span class="n">NoResponseError</span><span class="p">):</span>
+        <span class="k">raise</span>
+    <span class="k">except</span> <span class="p">(</span><span class="n">DropletError</span><span class="p">,</span> <span class="ne">KeyboardInterrupt</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">cancel_transfer</span><span class="p">(</span><span class="n">card_url</span><span class="p">):</span>
+            <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="n">POLL_INTERVAL</span><span class="p">)</span>
+            <span class="n">cancel_transfer</span><span class="p">(</span><span class="n">card_url</span><span class="p">)</span>
+        <span class="k">raise</span></div>
+
+
+
+<div class="viewcode-block" id="send_with_progress">
+<a class="viewcode-back" href="../client.html#client.send_with_progress">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">send_with_progress</span><span class="p">(</span><span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отправляет один файл и показывает в консоли полосу прогресса.</span>
+
+<span class="sd">    Полоса подписана именем файла, справа от неё виден текущий этап,</span>
+<span class="sd">    а заполняется она по мере загрузки файла. С сервером работает</span>
+<span class="sd">    ``send_file``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        base_url: Адрес сервера вида ``http://IPv4:порт``.</span>
+<span class="sd">        path: Путь к отправляемому файлу.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        DropletError: Если файл не удалось отправить. Все подклассы</span>
+<span class="sd">            перечислены в описании ``send_file``.</span>
+<span class="sd">        KeyboardInterrupt: Если пользователь нажал Ctrl+C. Созданную</span>
+<span class="sd">            заявку ``send_file`` к этому моменту уже отменил.</span>
+<span class="sd">    """</span>
+    <span class="c1"># Если файла нет, send_file сам бросит FileReadError с понятным текстом.</span>
+    <span class="n">total</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span> <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span> <span class="k">else</span> <span class="mi">0</span>
+    <span class="k">with</span> <span class="n">tqdm</span><span class="p">(</span>
+        <span class="n">total</span><span class="o">=</span><span class="n">total</span><span class="p">,</span>
+        <span class="n">desc</span><span class="o">=</span><span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+        <span class="n">unit</span><span class="o">=</span><span class="s2">"B"</span><span class="p">,</span>
+        <span class="n">unit_scale</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="n">unit_divisor</span><span class="o">=</span><span class="mi">1024</span><span class="p">,</span>
+    <span class="p">)</span> <span class="k">as</span> <span class="n">bar</span><span class="p">:</span>
+        <span class="n">send_file</span><span class="p">(</span>
+            <span class="n">base_url</span><span class="p">,</span>
+            <span class="n">path</span><span class="p">,</span>
+            <span class="n">on_progress</span><span class="o">=</span><span class="n">bar</span><span class="o">.</span><span class="n">update</span><span class="p">,</span>
+            <span class="n">on_stage</span><span class="o">=</span><span class="n">bar</span><span class="o">.</span><span class="n">set_postfix_str</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="main">
+<a class="viewcode-back" href="../client.html#client.main">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Точка входа клиента: отправляет файлы получателю по очереди.</span>
+
+<span class="sd">    Ошибка одного файла не останавливает отправку остальных,</span>
+<span class="sd">    а Ctrl+C останавливает всё. В конце печатает, сколько файлов</span>
+<span class="sd">    отправлено.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Список аргументов без имени программы. Если ``None``,</span>
+<span class="sd">            берутся аргументы, с которыми запущена программа.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Код завершения: 0, если отправлены все файлы, иначе 1.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        SystemExit: Если аргументы указаны неверно или запрошена</span>
+<span class="sd">            справка ``-h``. Выход делает argparse.</span>
+<span class="sd">    """</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">host</span><span class="p">,</span> <span class="n">port</span> <span class="o">=</span> <span class="n">parse_address</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">to</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">DropletError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Ошибка: </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">1</span>
+
+    <span class="n">base_url</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"http://</span><span class="si">{</span><span class="n">host</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2">"</span>
+    <span class="n">sent_count</span> <span class="o">=</span> <span class="mi">0</span>
+
+    <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">args</span><span class="o">.</span><span class="n">files</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">send_with_progress</span><span class="p">(</span><span class="n">base_url</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">DropletError</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Ошибка: </span><span class="si">{</span><span class="n">err</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">"Отправка прервана"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+            <span class="k">break</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">sent_count</span> <span class="o">+=</span> <span class="mi">1</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Отправлено файлов: </span><span class="si">{</span><span class="n">sent_count</span><span class="si">}</span><span class="s2"> из </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">files</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="mi">0</span> <span class="k">if</span> <span class="n">sent_count</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">files</span><span class="p">)</span> <span class="k">else</span> <span class="mi">1</span></div>
+
+
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
+    <span class="n">sys</span><span class="o">.</span><span class="n">exit</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../index.html">Documentation overview</a><ul>
+  <li><a href="index.html">Код модуля</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

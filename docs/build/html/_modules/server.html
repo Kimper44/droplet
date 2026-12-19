@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+
+<html lang="ru" data-content_root="../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>server &#8212; документация Droplet 1.0</title>
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../_static/alabaster.css?v=27fed22d" />
+    <script src="../_static/documentation_options.js?v=9ca2116e"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/translations.js?v=cd1d70c9"></script>
+    <link rel="index" title="Алфавитный указатель" href="../genindex.html" />
+    <link rel="search" title="Поиск" href="../search.html" />
+   
+  <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Исходный код server</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Поиск по UDP и приём файлов по HTTP с проверкой SHA-256."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">argparse</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">errno</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">shutil</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">socket</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">unicodedata</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">redirect_stderr</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">asdict</span><span class="p">,</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">replace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">io</span><span class="w"> </span><span class="kn">import</span> <span class="n">StringIO</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">queue</span><span class="w"> </span><span class="kn">import</span> <span class="n">Queue</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">string</span><span class="w"> </span><span class="kn">import</span> <span class="n">hexdigits</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tempfile</span><span class="w"> </span><span class="kn">import</span> <span class="n">TemporaryDirectory</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">threading</span><span class="w"> </span><span class="kn">import</span> <span class="n">Lock</span><span class="p">,</span> <span class="n">Thread</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">time</span><span class="w"> </span><span class="kn">import</span> <span class="n">sleep</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">BinaryIO</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">uuid</span><span class="w"> </span><span class="kn">import</span> <span class="n">uuid4</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">flask</span><span class="w"> </span><span class="kn">import</span> <span class="n">Flask</span><span class="p">,</span> <span class="n">request</span><span class="p">,</span> <span class="n">url_for</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">werkzeug.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClientDisconnected</span><span class="p">,</span> <span class="n">HTTPException</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">werkzeug.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">LengthRequired</span><span class="p">,</span> <span class="n">RequestEntityTooLarge</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">werkzeug.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">UnsupportedMediaType</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">werkzeug.serving</span><span class="w"> </span><span class="kn">import</span> <span class="n">WSGIRequestHandler</span><span class="p">,</span> <span class="n">make_server</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">errors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ChecksumMismatchError</span><span class="p">,</span>
+    <span class="n">DropletError</span><span class="p">,</span>
+    <span class="n">InsufficientStorageError</span><span class="p">,</span>
+    <span class="n">ProtocolError</span><span class="p">,</span>
+    <span class="n">TransferConflict</span><span class="p">,</span>
+    <span class="n">TransferNotFoundError</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">MAX_OFFER_KIB</span> <span class="o">=</span> <span class="mi">8</span>
+<span class="n">BLOCK_SIZE</span> <span class="o">=</span> <span class="mi">64</span> <span class="o">*</span> <span class="mi">1024</span>
+<span class="n">WINDOWS_NAMES</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"CON"</span><span class="p">,</span> <span class="s2">"PRN"</span><span class="p">,</span> <span class="s2">"AUX"</span><span class="p">,</span> <span class="s2">"NUL"</span><span class="p">,</span>
+    <span class="s2">"COM1"</span><span class="p">,</span> <span class="s2">"COM2"</span><span class="p">,</span> <span class="s2">"COM3"</span><span class="p">,</span> <span class="s2">"COM4"</span><span class="p">,</span> <span class="s2">"COM5"</span><span class="p">,</span> <span class="s2">"COM6"</span><span class="p">,</span> <span class="s2">"COM7"</span><span class="p">,</span> <span class="s2">"COM8"</span><span class="p">,</span> <span class="s2">"COM9"</span><span class="p">,</span>
+    <span class="s2">"LPT1"</span><span class="p">,</span> <span class="s2">"LPT2"</span><span class="p">,</span> <span class="s2">"LPT3"</span><span class="p">,</span> <span class="s2">"LPT4"</span><span class="p">,</span> <span class="s2">"LPT5"</span><span class="p">,</span> <span class="s2">"LPT6"</span><span class="p">,</span> <span class="s2">"LPT7"</span><span class="p">,</span> <span class="s2">"LPT8"</span><span class="p">,</span> <span class="s2">"LPT9"</span><span class="p">,</span>
+<span class="p">)</span>
+
+
+<div class="viewcode-block" id="RequestHandler">
+<a class="viewcode-back" href="../server.html#server.RequestHandler">[документация]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">RequestHandler</span><span class="p">(</span><span class="n">WSGIRequestHandler</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Ограничивает время ожидания данных от отправителя.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        timeout: Сколько секунд можно ждать очередную порцию данных.</span>
+<span class="sd">    """</span>
+
+    <span class="n">timeout</span> <span class="o">=</span> <span class="mi">30</span></div>
+
+
+
+<div class="viewcode-block" id="reject_constant">
+<a class="viewcode-back" href="../server.html#server.reject_constant">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">reject_constant</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отклоняет специальные числа, которые Python допускает при чтении JSON.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        value: NaN, Infinity или -Infinity из сообщения.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ValueError: Эти значения запрещены в JSON.</span>
+<span class="sd">    """</span>
+    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"недопустимое число в JSON: </span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="read_json">
+<a class="viewcode-back" href="../server.html#server.read_json">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_json</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">object</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Разбирает JSON из заявки или запроса поиска.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        data: Байты сообщения в UTF-8.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Значение, которое передал отправитель.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если текст или JSON не удалось прочитать.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">text</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">parse_constant</span><span class="o">=</span><span class="n">reject_constant</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">RecursionError</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"ожидается JSON в UTF-8"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span></div>
+
+
+
+<div class="viewcode-block" id="read_filename">
+<a class="viewcode-back" href="../server.html#server.read_filename">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_filename</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет, можно ли сохранить файл под указанным именем.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        value: Поле ``filename`` из заявки.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Имя файла в исходном написании.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если имя пустое, содержит путь или запрещённые</span>
+<span class="sd">            символы, занято в Windows или длиннее 255 байт в UTF-8.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">value</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"укажите имя файла"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"."</span><span class="p">,</span> <span class="s2">".."</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">"/"</span> <span class="ow">in</span> <span class="n">value</span> <span class="ow">or</span> <span class="s2">"</span><span class="se">\\</span><span class="s2">"</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"передайте только имя файла без пути"</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">))</span>
+    <span class="k">except</span> <span class="ne">UnicodeEncodeError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"имя файла должно быть в UTF-8"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+    <span class="k">if</span> <span class="n">length</span> <span class="o">&gt;</span> <span class="mi">255</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"имя файла длиннее 255 байт в UTF-8"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">endswith</span><span class="p">((</span><span class="s2">" "</span><span class="p">,</span> <span class="s2">"."</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"имя файла заканчивается точкой или пробелом"</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">char</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">char</span> <span class="ow">in</span> <span class="s1">'&lt;&gt;:"|?*'</span> <span class="ow">or</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">char</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"Cc"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"в имени файла есть недопустимый символ"</span><span class="p">)</span>
+    <span class="n">stem</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"."</span><span class="p">,</span> <span class="mi">1</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">rstrip</span><span class="p">(</span><span class="s2">" "</span><span class="p">)</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">stem</span> <span class="ow">in</span> <span class="n">WINDOWS_NAMES</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"это имя зарезервировано в Windows"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span></div>
+
+
+
+<div class="viewcode-block" id="read_size">
+<a class="viewcode-back" href="../server.html#server.read_size">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_size</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет размер файла из заявки.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        value: Поле ``size`` из заявки.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Размер в байтах. У пустого файла он равен нулю.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если размер отрицательный или вместо целого числа</span>
+<span class="sd">            передали значение другого типа, в том числе ``True`` или ``False``.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="nb">int</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"размер должен быть целым неотрицательным числом"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span></div>
+
+
+
+<div class="viewcode-block" id="read_sha256">
+<a class="viewcode-back" href="../server.html#server.read_sha256">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_sha256</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет формат SHA-256 и переводит буквы в нижний регистр.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        value: Поле ``sha256`` из заявки.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Строка из 64 шестнадцатеричных цифр в нижнем регистре.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если длина или символы суммы неверны.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">64</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"в сумме SHA-256 должно быть 64 символа"</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">char</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">char</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">hexdigits</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"в сумме SHA-256 есть недопустимый символ"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span></div>
+
+
+
+<div class="viewcode-block" id="Transfer">
+<a class="viewcode-back" href="../server.html#server.Transfer">[документация]</a>
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Transfer</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Заявка на передачу одного файла.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        id: Уникальный номер заявки.</span>
+<span class="sd">        filename: Имя файла без пути.</span>
+<span class="sd">        size: Ожидаемое число байтов.</span>
+<span class="sd">        sha256: Ожидаемая сумма SHA-256.</span>
+<span class="sd">        status: Текущее состояние заявки, например ``pending``.</span>
+<span class="sd">    """</span>
+
+    <span class="nb">id</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">filename</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">size</span><span class="p">:</span> <span class="nb">int</span>
+    <span class="n">sha256</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">status</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"pending"</span></div>
+
+
+
+<div class="viewcode-block" id="check_upload">
+<a class="viewcode-back" href="../server.html#server.check_upload">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">check_upload</span><span class="p">(</span><span class="n">card</span><span class="p">:</span> <span class="n">Transfer</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет, можно ли начать загрузку по этой заявке.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        card: Найденная заявка или ``None``, если её нет.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Заявка, которую одобрил получатель.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TransferNotFoundError: Если заявки нет.</span>
+<span class="sd">        TransferConflict: Если загрузка сейчас недоступна.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">TransferNotFoundError</span><span class="p">(</span><span class="s2">"заявка не найдена"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"accepted"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">card</span>
+
+    <span class="n">reasons</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="s2">"pending"</span><span class="p">:</span> <span class="s2">"получатель ещё не подтвердил передачу"</span><span class="p">,</span>
+        <span class="s2">"declined"</span><span class="p">:</span> <span class="s2">"получатель отклонил файл"</span><span class="p">,</span>
+        <span class="s2">"cancelled"</span><span class="p">:</span> <span class="s2">"отправитель отменил передачу"</span><span class="p">,</span>
+        <span class="s2">"receiving"</span><span class="p">:</span> <span class="s2">"загрузка файла уже идёт"</span><span class="p">,</span>
+        <span class="s2">"completed"</span><span class="p">:</span> <span class="s2">"файл уже сохранён"</span><span class="p">,</span>
+    <span class="p">}</span>
+    <span class="n">reason</span> <span class="o">=</span> <span class="n">reasons</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="s2">"сейчас файл нельзя загрузить"</span><span class="p">)</span>
+    <span class="k">raise</span> <span class="n">TransferConflict</span><span class="p">(</span><span class="n">reason</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="Receiver">
+<a class="viewcode-back" href="../server.html#server.Receiver">[документация]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">Receiver</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Хранит заявки одного получателя и сохраняет проверенные файлы.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        folder: Каталог, выбранный получателем.</span>
+<span class="sd">        _transfers: Словарь карточек по номеру заявки.</span>
+<span class="sd">        _lock: Блокировка для одновременных обращений к словарю.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">folder</span><span class="p">:</span> <span class="n">Path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"received"</span><span class="p">)):</span>
+<span class="w">        </span><span class="sd">"""Задаёт папку для файлов и создаёт пустой словарь заявок.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            folder: Корневая папка для полученных файлов.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">folder</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">folder</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Transfer</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span> <span class="o">=</span> <span class="n">Lock</span><span class="p">()</span>
+
+<div class="viewcode-block" id="Receiver.offer">
+<a class="viewcode-back" href="../server.html#server.Receiver.offer">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">offer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">data</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Проверяет данные и свободное место перед созданием заявки.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            data: JSON-объект с именем, размером и SHA-256 файла.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Новая карточка со статусом ``pending``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            ProtocolError: Если данные заявки неверны.</span>
+<span class="sd">            InsufficientStorageError: На диске мало места для файла.</span>
+<span class="sd">            OSError: Если папка недоступна.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"передайте заявку в виде JSON-объекта"</span><span class="p">)</span>
+        <span class="n">filename</span> <span class="o">=</span> <span class="n">read_filename</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"filename"</span><span class="p">))</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="n">read_size</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"size"</span><span class="p">))</span>
+        <span class="n">sha256</span> <span class="o">=</span> <span class="n">read_sha256</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"sha256"</span><span class="p">))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">folder</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">shutil</span><span class="o">.</span><span class="n">disk_usage</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">folder</span><span class="p">)</span><span class="o">.</span><span class="n">free</span> <span class="o">&lt;</span> <span class="n">size</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">InsufficientStorageError</span><span class="p">(</span><span class="s2">"у получателя недостаточно места"</span><span class="p">)</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">Transfer</span><span class="p">(</span><span class="n">uuid4</span><span class="p">()</span><span class="o">.</span><span class="n">hex</span><span class="p">,</span> <span class="n">filename</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">sha256</span><span class="p">)</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="p">[</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">]</span> <span class="o">=</span> <span class="n">card</span>
+        <span class="k">return</span> <span class="n">card</span></div>
+
+
+<div class="viewcode-block" id="Receiver.get">
+<a class="viewcode-back" href="../server.html#server.Receiver.get">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Ищет заявку по номеру.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Идентификатор, выданный при регистрации.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка или ``None``, если номер неизвестен.</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Receiver.pending">
+<a class="viewcode-back" href="../server.html#server.Receiver.pending">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">pending</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Transfer</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Возвращает заявки, по которым получатель ещё не ответил.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Список карточек со статусом ``pending``.</span>
+<span class="sd">        """</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="k">for</span> <span class="n">card</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+                <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"pending"</span><span class="p">:</span>
+                    <span class="n">result</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">card</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">result</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_set_status</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">card</span><span class="p">:</span> <span class="n">Transfer</span><span class="p">,</span> <span class="n">status</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Меняет статус заявки. Вызывается под блокировкой ``_lock``.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            card: Текущая карточка.</span>
+<span class="sd">            status: Новый статус.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Копия карточки с новым статусом.</span>
+<span class="sd">        """</span>
+        <span class="n">updated</span> <span class="o">=</span> <span class="n">replace</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="n">status</span><span class="o">=</span><span class="n">status</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="p">[</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">]</span> <span class="o">=</span> <span class="n">updated</span>
+        <span class="k">return</span> <span class="n">updated</span>
+
+<div class="viewcode-block" id="Receiver.decide">
+<a class="viewcode-back" href="../server.html#server.Receiver.decide">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">decide</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">accept</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Принимает или отклоняет заявку по решению получателя.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер рассматриваемой заявки.</span>
+<span class="sd">            accept: ``True`` для согласия, ``False`` для отказа.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка со статусом ``accepted`` или ``declined``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            ProtocolError: Если заявки нет, отправитель её отменил,</span>
+<span class="sd">                получатель уже ответил или в ``accept`` передали не ``bool``.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">accept</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"передайте решение как True или False"</span><span class="p">)</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="n">card</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"заявка не найдена"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"cancelled"</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"заявка отменена отправителем"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="s2">"pending"</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"решение по заявке уже принято"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">accept</span><span class="p">:</span>
+                <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_set_status</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="s2">"accepted"</span><span class="p">)</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_set_status</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="s2">"declined"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Receiver.cancel">
+<a class="viewcode-back" href="../server.html#server.Receiver.cancel">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">cancel</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Отменяет заявку, пока загрузка файла ещё не началась.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер заявки.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка со статусом ``cancelled``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TransferNotFoundError: Заявка не найдена.</span>
+<span class="sd">            TransferConflict: Файл уже принимается или заявка закрыта.</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="n">card</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">TransferNotFoundError</span><span class="p">(</span><span class="s2">"заявка не найдена"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"pending"</span><span class="p">,</span> <span class="s2">"accepted"</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="n">TransferConflict</span><span class="p">(</span><span class="s2">"эту заявку уже нельзя отменить"</span><span class="p">)</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_set_status</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="s2">"cancelled"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Receiver.receive">
+<a class="viewcode-back" href="../server.html#server.Receiver.receive">[документация]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">receive</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">stream</span><span class="p">:</span> <span class="n">BinaryIO</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Transfer</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Сохраняет файл в папке с номером заявки.</span>
+
+<span class="sd">        Если загрузка прервётся или проверка не пройдёт, сервер удалит</span>
+<span class="sd">        временный файл. Отправитель сможет повторить загрузку по той же заявке.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер заявки из адреса запроса.</span>
+<span class="sd">            stream: Поток байтов из тела HTTP-запроса.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка со статусом ``completed``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TransferNotFoundError: Если заявка неизвестна.</span>
+<span class="sd">            TransferConflict: Если загрузка сейчас недоступна.</span>
+<span class="sd">            ProtocolError: Не удалось прочитать файл или размер не совпал.</span>
+<span class="sd">            ChecksumMismatchError: Если сумма не совпала.</span>
+<span class="sd">            OSError: Если не удалось сохранить файл.</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="n">card</span> <span class="o">=</span> <span class="n">check_upload</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_transfers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_set_status</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="s2">"receiving"</span><span class="p">)</span>
+
+        <span class="n">final_status</span> <span class="o">=</span> <span class="s2">"accepted"</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">with</span> <span class="n">TemporaryDirectory</span><span class="p">(</span><span class="nb">dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">folder</span><span class="p">)</span> <span class="k">as</span> <span class="n">temp</span><span class="p">:</span>
+                <span class="n">folder</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">temp</span><span class="p">)</span>
+                <span class="n">save_checked</span><span class="p">(</span><span class="n">stream</span><span class="p">,</span> <span class="n">folder</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="p">,</span> <span class="n">card</span><span class="p">)</span>
+                <span class="c1"># После переименования старого пути уже нет, поэтому</span>
+                <span class="c1"># TemporaryDirectory при выходе не удалит готовый файл.</span>
+                <span class="n">folder</span><span class="o">.</span><span class="n">rename</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">folder</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">)</span>
+            <span class="n">final_status</span> <span class="o">=</span> <span class="s2">"completed"</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+                <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_set_status</span><span class="p">(</span><span class="n">card</span><span class="p">,</span> <span class="n">final_status</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">result</span></div>
+</div>
+
+
+
+<div class="viewcode-block" id="read_chunk">
+<a class="viewcode-back" href="../server.html#server.read_chunk">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_chunk</span><span class="p">(</span><span class="n">stream</span><span class="p">:</span> <span class="n">BinaryIO</span><span class="p">,</span> <span class="n">size</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Читает часть заявки или файла из HTTP-запроса.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        stream: Поток данных от отправителя.</span>
+<span class="sd">        size: Сколько байтов можно прочитать за один раз.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Прочитанные байты или ``b''`` в конце потока.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Если соединение оборвалось или данные не прочитаны.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">stream</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">size</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="n">ClientDisconnected</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"не удалось прочитать тело запроса"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span></div>
+
+
+
+<div class="viewcode-block" id="save_checked">
+<a class="viewcode-back" href="../server.html#server.save_checked">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">save_checked</span><span class="p">(</span><span class="n">stream</span><span class="p">:</span> <span class="n">BinaryIO</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">card</span><span class="p">:</span> <span class="n">Transfer</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Пишет файл по частям и сверяет его размер и SHA-256 с заявкой.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        stream: Поток, из которого читаются байты файла.</span>
+<span class="sd">        path: Путь к временному файлу.</span>
+<span class="sd">        card: Ожидаемые размер и контрольная сумма.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ProtocolError: Не удалось прочитать файл или размер не совпал.</span>
+<span class="sd">        ChecksumMismatchError: Если сумма не совпала.</span>
+<span class="sd">        OSError: Если запись не удалась.</span>
+<span class="sd">    """</span>
+    <span class="n">digest</span> <span class="o">=</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha256</span><span class="p">()</span>
+    <span class="n">size</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">with</span> <span class="n">path</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"xb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="n">block</span> <span class="o">=</span> <span class="n">read_chunk</span><span class="p">(</span><span class="n">stream</span><span class="p">,</span> <span class="n">BLOCK_SIZE</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">block</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="n">size</span> <span class="o">+=</span> <span class="nb">len</span><span class="p">(</span><span class="n">block</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="n">card</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"получено больше байтов, чем в заявке"</span><span class="p">)</span>
+            <span class="n">output</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">block</span><span class="p">)</span>
+            <span class="n">digest</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">block</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">size</span> <span class="o">!=</span> <span class="n">card</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"размер файла отличается от заявки"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">digest</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()</span> <span class="o">!=</span> <span class="n">card</span><span class="o">.</span><span class="n">sha256</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">ChecksumMismatchError</span><span class="p">(</span><span class="s2">"контрольная сумма не совпала"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="create_app">
+<a class="viewcode-back" href="../server.html#server.create_app">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">create_app</span><span class="p">(</span><span class="n">receiver</span><span class="p">:</span> <span class="n">Receiver</span><span class="p">,</span> <span class="n">inbox</span><span class="p">:</span> <span class="n">Queue</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Flask</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Создаёт приложение Flask для приёма заявок и файлов.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        receiver: Объект, который хранит заявки и принимает файлы.</span>
+<span class="sd">        inbox: Очередь новых и завершённых заявок для консоли или GUI.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Приложение Flask, готовое к запуску или проверке.</span>
+<span class="sd">    """</span>
+    <span class="n">app</span> <span class="o">=</span> <span class="n">Flask</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">hello</span><span class="p">():</span>
+<span class="w">        </span><span class="sd">"""Позволяет проверить, что сервер запущен.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Строка «Server is up and running».</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="s2">"Server is up and running"</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="s2">"/transfers"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">offer_file</span><span class="p">():</span>
+<span class="w">        </span><span class="sd">"""Создаёт заявку и передаёт её в очередь консоли, если она есть.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка, код 201 и адрес заявки в заголовке ``Location``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            UnsupportedMediaType: Если тип содержимого отличается от JSON.</span>
+<span class="sd">            ProtocolError: Ошибка чтения или неверное описание файла.</span>
+<span class="sd">            RequestEntityTooLarge: Если заявка больше 8 КиБ.</span>
+<span class="sd">            InsufficientStorageError: На диске мало места для файла.</span>
+<span class="sd">            OSError: Если не удалось открыть или создать папку приёма.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">mimetype</span> <span class="o">!=</span> <span class="s2">"application/json"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">UnsupportedMediaType</span><span class="p">(</span><span class="s2">"ожидается application/json"</span><span class="p">)</span>
+        <span class="n">limit</span> <span class="o">=</span> <span class="n">MAX_OFFER_KIB</span> <span class="o">*</span> <span class="mi">1024</span>
+        <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">content_length</span> <span class="ow">and</span> <span class="n">request</span><span class="o">.</span><span class="n">content_length</span> <span class="o">&gt;</span> <span class="n">limit</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">RequestEntityTooLarge</span><span class="p">(</span><span class="s2">"заявка больше 8 КиБ"</span><span class="p">)</span>
+        <span class="n">body</span> <span class="o">=</span> <span class="n">read_chunk</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">stream</span><span class="p">,</span> <span class="n">limit</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">body</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">limit</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">RequestEntityTooLarge</span><span class="p">(</span><span class="s2">"заявка больше 8 КиБ"</span><span class="p">)</span>
+        <span class="n">data</span> <span class="o">=</span> <span class="n">read_json</span><span class="p">(</span><span class="n">body</span><span class="p">)</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">receiver</span><span class="o">.</span><span class="n">offer</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">inbox</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">inbox</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="n">card</span><span class="p">)</span>
+        <span class="n">address</span> <span class="o">=</span> <span class="n">url_for</span><span class="p">(</span><span class="s2">"get_transfer"</span><span class="p">,</span> <span class="n">transfer_id</span><span class="o">=</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">asdict</span><span class="p">(</span><span class="n">card</span><span class="p">),</span> <span class="mi">201</span><span class="p">,</span> <span class="p">{</span><span class="s2">"Location"</span><span class="p">:</span> <span class="n">address</span><span class="p">}</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"/transfers/&lt;transfer_id&gt;"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_transfer</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Возвращает отправителю текущее состояние заявки.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер из адреса запроса.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка в формате JSON.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TransferNotFoundError: Если номер заявки неизвестен.</span>
+<span class="sd">        """</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">receiver</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">TransferNotFoundError</span><span class="p">(</span><span class="s2">"заявка не найдена"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">asdict</span><span class="p">(</span><span class="n">card</span><span class="p">)</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="s2">"/transfers/&lt;transfer_id&gt;"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">cancel_transfer</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Обрабатывает запрос отправителя на отмену заявки.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер из адреса.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка отменённой заявки.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TransferNotFoundError: Если заявки с таким номером нет.</span>
+<span class="sd">            TransferConflict: Загрузка уже началась или заявка закрыта.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="n">asdict</span><span class="p">(</span><span class="n">receiver</span><span class="o">.</span><span class="n">cancel</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">))</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="s2">"/transfers/&lt;transfer_id&gt;/content"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">upload</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Проверяет заголовки запроса и передаёт файл получателю.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            transfer_id: Номер согласованной заявки.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Карточка со статусом ``completed`` и код 201.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            UnsupportedMediaType: Если тело не имеет двоичного типа.</span>
+<span class="sd">            TransferNotFoundError: Если номера нет в списке заявок.</span>
+<span class="sd">            TransferConflict: Если загрузка сейчас недоступна.</span>
+<span class="sd">            LengthRequired: Если не указан размер тела.</span>
+<span class="sd">            ProtocolError: Ошибка чтения, длины или заголовков запроса.</span>
+<span class="sd">            ChecksumMismatchError: Если не совпала сумма.</span>
+<span class="sd">            OSError: Если запись не удалась.</span>
+<span class="sd">        """</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">check_upload</span><span class="p">(</span><span class="n">receiver</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">))</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">request</span><span class="o">.</span><span class="n">headers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Content-Length"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">length</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">LengthRequired</span><span class="p">(</span><span class="s2">"укажите Content-Length"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="s2">"Transfer-Encoding"</span> <span class="ow">in</span> <span class="n">request</span><span class="o">.</span><span class="n">headers</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span>
+                <span class="s2">"нельзя указать и Content-Length, и Transfer-Encoding"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">length</span><span class="o">.</span><span class="n">isascii</span><span class="p">()</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">length</span><span class="o">.</span><span class="n">isdecimal</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"неверный Content-Length"</span><span class="p">)</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">length</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"0"</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">"0"</span>
+        <span class="k">if</span> <span class="n">length</span> <span class="o">!=</span> <span class="nb">str</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">size</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="n">ProtocolError</span><span class="p">(</span><span class="s2">"размер файла отличается от заявки"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">mimetype</span> <span class="o">!=</span> <span class="s2">"application/octet-stream"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">UnsupportedMediaType</span><span class="p">(</span><span class="s2">"ожидается application/octet-stream"</span><span class="p">)</span>
+        <span class="n">saved</span> <span class="o">=</span> <span class="n">receiver</span><span class="o">.</span><span class="n">receive</span><span class="p">(</span><span class="n">transfer_id</span><span class="p">,</span> <span class="n">request</span><span class="o">.</span><span class="n">stream</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">inbox</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">inbox</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="n">saved</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">asdict</span><span class="p">(</span><span class="n">saved</span><span class="p">),</span> <span class="mi">201</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">errorhandler</span><span class="p">(</span><span class="ne">OSError</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">disk_error</span><span class="p">(</span><span class="n">error</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Сообщает отправителю, почему файл не удалось сохранить.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            error: Ошибка при работе с папкой приёма.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Сообщение и код 507 при нехватке места, иначе код 500.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">error</span><span class="o">.</span><span class="n">errno</span> <span class="o">==</span> <span class="n">errno</span><span class="o">.</span><span class="n">ENOSPC</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">{</span><span class="s2">"error"</span><span class="p">:</span> <span class="s2">"у получателя недостаточно места"</span><span class="p">},</span> <span class="mi">507</span>
+        <span class="k">return</span> <span class="p">{</span><span class="s2">"error"</span><span class="p">:</span> <span class="s2">"не удалось сохранить файл"</span><span class="p">},</span> <span class="mi">500</span>
+
+    <span class="nd">@app</span><span class="o">.</span><span class="n">errorhandler</span><span class="p">(</span><span class="n">DropletError</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">transfer_error</span><span class="p">(</span><span class="n">error</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Подбирает код HTTP для ошибки передачи.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            error: Исключение при проверке заявки или файла.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Сообщение об ошибке и код ответа.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">TransferConflict</span><span class="p">):</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">409</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">ProtocolError</span><span class="p">):</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">400</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">TransferNotFoundError</span><span class="p">):</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">404</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">ChecksumMismatchError</span><span class="p">):</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">422</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">InsufficientStorageError</span><span class="p">):</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">507</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="mi">500</span>
+        <span class="k">return</span> <span class="p">{</span><span class="s2">"error"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">error</span><span class="p">)},</span> <span class="n">code</span>
+
+    <span class="c1"># Начало заимствования из Flask, раздел Generic Exception Handlers.</span>
+    <span class="c1"># https://flask.palletsprojects.com/en/stable/errorhandling/</span>
+    <span class="nd">@app</span><span class="o">.</span><span class="n">errorhandler</span><span class="p">(</span><span class="n">HTTPException</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">http_error</span><span class="p">(</span><span class="n">error</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Записывает текст ошибки HTTP в поле error ответа.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            error: Исключение с HTTP-кодом.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            HTTP-ответ с JSON и исходными заголовками протокола.</span>
+<span class="sd">        """</span>
+        <span class="n">response</span> <span class="o">=</span> <span class="n">error</span><span class="o">.</span><span class="n">get_response</span><span class="p">()</span>
+        <span class="n">messages</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="mi">404</span><span class="p">:</span> <span class="s2">"адрес не найден"</span><span class="p">,</span>
+            <span class="mi">405</span><span class="p">:</span> <span class="s2">"этот метод не поддерживается по указанному адресу"</span><span class="p">,</span>
+            <span class="mi">500</span><span class="p">:</span> <span class="s2">"внутренняя ошибка сервера"</span><span class="p">,</span>
+        <span class="p">}</span>
+        <span class="n">message</span> <span class="o">=</span> <span class="n">messages</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">error</span><span class="o">.</span><span class="n">code</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">description</span><span class="p">)</span>
+        <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="n">app</span><span class="o">.</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">({</span><span class="s2">"error"</span><span class="p">:</span> <span class="n">message</span><span class="p">})</span>
+        <span class="n">response</span><span class="o">.</span><span class="n">content_type</span> <span class="o">=</span> <span class="s2">"application/json"</span>
+        <span class="k">return</span> <span class="n">response</span>
+    <span class="c1"># Конец заимствования из документации Flask.</span>
+
+    <span class="k">return</span> <span class="n">app</span></div>
+
+
+
+<div class="viewcode-block" id="confirm_offers">
+<a class="viewcode-back" href="../server.html#server.confirm_offers">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">confirm_offers</span><span class="p">(</span><span class="n">receiver</span><span class="p">:</span> <span class="n">Receiver</span><span class="p">,</span> <span class="n">inbox</span><span class="p">:</span> <span class="n">Queue</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Спрашивает согласие на приём и показывает путь к сохранённому файлу.</span>
+
+<span class="sd">    Ответ «да» разрешает передачу. Любой другой ответ или закрытие</span>
+<span class="sd">    ввода означает отказ. Если отправитель уже отменил заявку, пропускаем её.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        receiver: Получатель запущенного сервера.</span>
+<span class="sd">        inbox: Очередь новых и завершённых заявок. ``None`` завершает цикл.</span>
+<span class="sd">    """</span>
+    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+        <span class="n">card</span> <span class="o">=</span> <span class="n">inbox</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">card</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="k">if</span> <span class="n">card</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"completed"</span><span class="p">:</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">receiver</span><span class="o">.</span><span class="n">folder</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">id</span> <span class="o">/</span> <span class="n">card</span><span class="o">.</span><span class="n">filename</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Файл сохранён: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">continue</span>
+        <span class="k">if</span> <span class="n">receiver</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">)</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="s2">"pending"</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Файл </span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">filename</span><span class="si">}</span><span class="s2">, размер </span><span class="si">{</span><span class="n">card</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2"> байт."</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">answer</span> <span class="o">=</span> <span class="nb">input</span><span class="p">(</span><span class="s2">"Принять? [да/нет] "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+        <span class="k">except</span> <span class="ne">EOFError</span><span class="p">:</span>
+            <span class="n">answer</span> <span class="o">=</span> <span class="s2">"нет"</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">receiver</span><span class="o">.</span><span class="n">decide</span><span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">accept</span><span class="o">=</span><span class="p">(</span><span class="n">answer</span> <span class="o">==</span> <span class="s2">"да"</span><span class="p">))</span>
+        <span class="k">except</span> <span class="n">ProtocolError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Ошибка: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="discovery_reply">
+<a class="viewcode-back" href="../server.html#server.discovery_reply">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">discovery_reply</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">port</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Готовит ответ на запрос поиска устройств Droplet.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        data: Байты входящего UDP-пакета.</span>
+<span class="sd">        name: Имя компьютера для списка устройств.</span>
+<span class="sd">        port: Порт работающего HTTP-сервера.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Ответ с именем и HTTP-портом в кодировке UTF-8. Если запрос</span>
+<span class="sd">        не подходит по формату или превышает 1024 байта, возвращает ``None``.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1024</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">message</span> <span class="o">=</span> <span class="n">read_json</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">ProtocolError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">message</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">message</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"service"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"droplet"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">message</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"type"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"discover"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">version</span> <span class="o">=</span> <span class="n">message</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"version"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">type</span><span class="p">(</span><span class="n">version</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="nb">int</span> <span class="ow">or</span> <span class="n">version</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">reply</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="s2">"service"</span><span class="p">:</span> <span class="s2">"droplet"</span><span class="p">,</span> <span class="s2">"type"</span><span class="p">:</span> <span class="s2">"announce"</span><span class="p">,</span> <span class="s2">"version"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
+        <span class="s2">"name"</span><span class="p">:</span> <span class="n">name</span><span class="p">,</span> <span class="s2">"http_port"</span><span class="p">:</span> <span class="n">port</span><span class="p">,</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">reply</span><span class="p">,</span> <span class="n">ensure_ascii</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="answer_discovery">
+<a class="viewcode-back" href="../server.html#server.answer_discovery">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">answer_discovery</span><span class="p">(</span><span class="n">sock</span><span class="p">:</span> <span class="n">socket</span><span class="o">.</span><span class="n">socket</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">port</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Отвечает на запросы поиска, пока UDP-сокет открыт.</span>
+
+<span class="sd">    После сетевой ошибки делаем короткую паузу, чтобы при повторных</span>
+<span class="sd">    сбоях не занимать процессор постоянными попытками чтения.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        sock: Сокет для поиска устройств.</span>
+<span class="sd">        name: Имя получателя.</span>
+<span class="sd">        port: Порт для заявок и файлов.</span>
+<span class="sd">    """</span>
+    <span class="k">while</span> <span class="n">sock</span><span class="o">.</span><span class="n">fileno</span><span class="p">()</span> <span class="o">!=</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">data</span><span class="p">,</span> <span class="n">address</span> <span class="o">=</span> <span class="n">sock</span><span class="o">.</span><span class="n">recvfrom</span><span class="p">(</span><span class="mi">65535</span><span class="p">)</span>
+            <span class="n">reply</span> <span class="o">=</span> <span class="n">discovery_reply</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">port</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">reply</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">sock</span><span class="o">.</span><span class="n">sendto</span><span class="p">(</span><span class="n">reply</span><span class="p">,</span> <span class="n">address</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">error</span><span class="o">.</span><span class="n">errno</span> <span class="ow">in</span> <span class="p">(</span><span class="n">errno</span><span class="o">.</span><span class="n">EBADF</span><span class="p">,</span> <span class="n">errno</span><span class="o">.</span><span class="n">ENOTSOCK</span><span class="p">):</span>
+                <span class="k">return</span>
+            <span class="n">sleep</span><span class="p">(</span><span class="mf">0.05</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="run_server">
+<a class="viewcode-back" href="../server.html#server.run_server">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">run_server</span><span class="p">(</span><span class="n">app</span><span class="p">:</span> <span class="n">Flask</span><span class="p">,</span> <span class="n">host</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">udp_port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+               <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Принимает файлы по HTTP и отвечает на запросы поиска по UDP.</span>
+
+<span class="sd">    Функция работает до остановки сервера. При запуске из окна программы</span>
+<span class="sd">    нужно перехватить ``OSError`` в потоке сервера и передать ошибку в окно.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        app: Приложение, созданное через ``create_app``.</span>
+<span class="sd">        host: Адрес для HTTP.</span>
+<span class="sd">        port: HTTP-порт. При нуле система выбирает свободный порт.</span>
+<span class="sd">        udp_port: Порт поиска устройств.</span>
+<span class="sd">        name: Имя устройства в списке получателей.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        OSError: Если не удалось запустить HTTP-сервер или открыть порт UDP.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="c1"># При ошибке запуска Werkzeug печатает сообщение и вызывает sys.exit.</span>
+        <span class="k">with</span> <span class="n">redirect_stderr</span><span class="p">(</span><span class="n">StringIO</span><span class="p">()):</span>
+            <span class="n">http</span> <span class="o">=</span> <span class="n">make_server</span><span class="p">(</span>
+                <span class="n">host</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="n">app</span><span class="p">,</span> <span class="n">threaded</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">request_handler</span><span class="o">=</span><span class="n">RequestHandler</span><span class="p">,</span>
+            <span class="p">)</span>
+    <span class="k">except</span> <span class="ne">SystemExit</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="n">cause</span> <span class="o">=</span> <span class="n">error</span><span class="o">.</span><span class="n">__context__</span>
+        <span class="n">message</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"не удалось открыть HTTP-порт </span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2"> на адресе </span><span class="si">{</span><span class="n">host</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">cause</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">)</span> <span class="ow">and</span> <span class="n">cause</span><span class="o">.</span><span class="n">errno</span> <span class="o">==</span> <span class="n">errno</span><span class="o">.</span><span class="n">EADDRINUSE</span><span class="p">:</span>
+            <span class="n">message</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"HTTP-порт </span><span class="si">{</span><span class="n">port</span><span class="si">}</span><span class="s2"> уже занят"</span>
+        <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+
+    <span class="k">with</span> <span class="n">http</span><span class="p">,</span> <span class="n">socket</span><span class="o">.</span><span class="n">socket</span><span class="p">(</span><span class="n">socket</span><span class="o">.</span><span class="n">AF_INET</span><span class="p">,</span> <span class="n">socket</span><span class="o">.</span><span class="n">SOCK_DGRAM</span><span class="p">)</span> <span class="k">as</span> <span class="n">udp</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">udp</span><span class="o">.</span><span class="n">bind</span><span class="p">((</span><span class="s2">""</span><span class="p">,</span> <span class="n">udp_port</span><span class="p">))</span>
+        <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">error</span><span class="o">.</span><span class="n">errno</span> <span class="o">==</span> <span class="n">errno</span><span class="o">.</span><span class="n">EADDRINUSE</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"UDP-порт </span><span class="si">{</span><span class="n">udp_port</span><span class="si">}</span><span class="s2"> уже занят"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+            <span class="k">raise</span>
+
+        <span class="n">search</span> <span class="o">=</span> <span class="n">Thread</span><span class="p">(</span>
+            <span class="n">target</span><span class="o">=</span><span class="n">answer_discovery</span><span class="p">,</span>
+            <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">udp</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">http</span><span class="o">.</span><span class="n">server_port</span><span class="p">),</span>
+            <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">search</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"HTTP: </span><span class="si">{</span><span class="n">http</span><span class="o">.</span><span class="n">server_port</span><span class="si">}</span><span class="s2">, UDP: </span><span class="si">{</span><span class="n">udp_port</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">http</span><span class="o">.</span><span class="n">serve_forever</span><span class="p">()</span></div>
+
+
+
+<div class="viewcode-block" id="parse_args">
+<a class="viewcode-back" href="../server.html#server.parse_args">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">argparse</span><span class="o">.</span><span class="n">Namespace</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Проверяет имя устройства и порты.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Параметры запуска. По умолчанию берутся из консоли.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Папка приёма, адрес, порты и имя устройства.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        SystemExit: При запросе справки или ошибке в параметрах.</span>
+<span class="sd">    """</span>
+    <span class="n">parser</span> <span class="o">=</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">(</span><span class="n">description</span><span class="o">=</span><span class="s2">"Приём файлов Droplet"</span><span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--folder"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="n">Path</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"received"</span><span class="p">),</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"папка для полученных файлов (по умолчанию received)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--host"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="s2">"0.0.0.0"</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"адрес HTTP-сервера (по умолчанию все интерфейсы)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--port"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">8000</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"порт HTTP (по умолчанию 8000, 0 для автоматического выбора)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--udp-port"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">8001</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"порт поиска устройств (по умолчанию 8001)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+        <span class="s2">"--name"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">socket</span><span class="o">.</span><span class="n">gethostname</span><span class="p">()[:</span><span class="mi">64</span><span class="p">],</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"имя в списке устройств (по умолчанию имя компьютера)"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="n">parser</span><span class="o">.</span><span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--name: имя устройства не может быть пустым"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">64</span><span class="p">:</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--name: имя устройства длиннее 64 символов"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">isprintable</span><span class="p">():</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--name: имя содержит непечатаемые символы"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">args</span><span class="o">.</span><span class="n">port</span> <span class="o">&lt;=</span> <span class="mi">65535</span><span class="p">:</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--port: укажите число от 0 до 65535"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">args</span><span class="o">.</span><span class="n">udp_port</span> <span class="o">&lt;=</span> <span class="mi">65535</span><span class="p">:</span>
+        <span class="n">parser</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"--udp-port: укажите число от 1 до 65535"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">args</span></div>
+
+
+
+<div class="viewcode-block" id="main">
+<a class="viewcode-back" href="../server.html#server.main">[документация]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">argv</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Запускает сервер с подтверждением файлов в консоли.</span>
+
+<span class="sd">    Папку приёма задаёт ``--folder``, имя устройства — ``--name``.</span>
+<span class="sd">    Для HTTP указывают ``--host`` и ``--port``, для поиска — ``--udp-port``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        argv: Аргументы без имени программы. По умолчанию берутся из консоли.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        SystemExit: При запросе справки, ошибке параметров или запуска.</span>
+<span class="sd">    """</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="n">parse_args</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
+    <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">"werkzeug"</span><span class="p">)</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">WARNING</span><span class="p">)</span>
+    <span class="n">receiver</span> <span class="o">=</span> <span class="n">Receiver</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">folder</span><span class="p">)</span>
+    <span class="n">inbox</span> <span class="o">=</span> <span class="n">Queue</span><span class="p">()</span>
+    <span class="n">console</span> <span class="o">=</span> <span class="n">Thread</span><span class="p">(</span>
+        <span class="n">target</span><span class="o">=</span><span class="n">confirm_offers</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">receiver</span><span class="p">,</span> <span class="n">inbox</span><span class="p">),</span> <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">console</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+    <span class="n">app</span> <span class="o">=</span> <span class="n">create_app</span><span class="p">(</span><span class="n">receiver</span><span class="p">,</span> <span class="n">inbox</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">run_server</span><span class="p">(</span><span class="n">app</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">host</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">port</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">udp_port</span><span class="p">,</span> <span class="n">args</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Не удалось запустить сервер: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">SystemExit</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+    <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+        <span class="k">pass</span></div>
+
+
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
+    <span class="n">main</span><span class="p">()</span>
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../index.html">Droplet</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Искать" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Навигация</h3>
+<p class="caption" role="heading"><span class="caption-text">Модули</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../client.html">Клиент: отправка файлов (client.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../server.html">Сервер: приём файлов (server.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../discovery.html">Обнаружение устройств (discovery.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../gui.html">Графический интерфейс (gui.py)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../errors.html">Исключения (errors.py)</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../index.html">Documentation overview</a><ul>
+  <li><a href="index.html">Код модуля</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Внуков Александр, Пастушкова Софья, Симаков Кирилл.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.2.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>
