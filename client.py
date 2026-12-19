@@ -307,7 +307,7 @@ def cancel_transfer(card_url: str) -> bool:
 
 def wait_for_decision(
     card_url: str,
-    cancel_event: threading.Event | None = None
+    cancel_event: threading.Event | None = None,
 ) -> None:
     """Ждёт, пока получатель примет или отклонит заявку.
 
@@ -434,6 +434,7 @@ def upload_content(
         FileReadError: Если файл не удалось открыть или прочитать.
         ConnectionLostError: Если сервер недоступен, истёк тайм-аут
             или соединение оборвалось.
+        TransferNotFoundError: Если заявка не найдена (404).
         ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).
         InsufficientStorageError: Если у получателя не хватило места (507).
         ServerError: Если сервер ответил другой ошибкой 4xx или 5xx.
@@ -492,6 +493,76 @@ def start_stage(
     check_cancelled(cancel_event)
     if on_stage is not None:
         on_stage(text)
+
+
+def send_file(
+    base_url: str,
+    path: Path,
+    on_progress: Callable[[int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    on_stage: Callable[[str], None] | None = None,
+) -> None:
+    """Отправляет один файл по сценарию из PROTOCOL.md, §3.
+
+    Считает SHA-256, создаёт заявку, ждёт решения получателя
+    и загружает файл. Если после создания заявки что-то пошло
+    не так или отправку отменили, заявка отменяется (``DELETE``).
+
+    Args:
+        base_url: Адрес сервера вида ``http://IPv4:порт``.
+        path: Путь к отправляемому файлу.
+        on_progress: Функция, которой передаётся число отправленных
+            байтов после каждой части, или ``None``.
+        cancel_event: Событие отмены или ``None``. Проверяется перед
+            каждым этапом, в цикле ожидания решения и при отправке
+            каждой части файла.
+        on_stage: Функция, которой передаётся текст текущего этапа,
+            или ``None``.
+
+    Raises:
+        TransferCancelledError: Если отправку отменили.
+        FileReadError: Если файл не удалось прочитать.
+        TransferDeclinedError: Если получатель отклонил файл.
+        NoResponseError: Если получатель не ответил вовремя.
+        ConnectionLostError: Если пропала связь с сервером.
+        TransferNotFoundError: Если заявка не найдена (404).
+        ChecksumMismatchError: Если SHA-256 не совпала на сервере (422).
+        InsufficientStorageError: Если у получателя мало места (507).
+        ServerError: Если сервер ответил другой ошибкой.
+        ProtocolError: Если сервер прислал некорректный ответ.
+    """
+    def progress(count: int) -> None:
+        """Проверяет отмену и передаёт прогресс дальше.
+
+        Args:
+            count: Сколько байтов прочитано за последний раз.
+
+        Raises:
+            TransferCancelledError: Если отправку отменили.
+        """
+        check_cancelled(cancel_event)
+        if on_progress is not None:
+            on_progress(count)
+
+    start_stage("Вычисление SHA-256…", on_stage, cancel_event)
+    sha256 = file_sha256(path)
+
+    start_stage("Создание заявки…", on_stage, cancel_event)
+    card_url = create_transfer(base_url, path, sha256)
+
+    try:
+        start_stage("Ожидание решения получателя…", on_stage, cancel_event)
+        wait_for_decision(card_url, cancel_event)
+
+        start_stage("Отправка…", on_stage, cancel_event)
+        upload_content(card_url, path, progress)
+    except (TransferDeclinedError, NoResponseError):
+        raise
+    except (DropletError, KeyboardInterrupt):
+        if not cancel_transfer(card_url):
+            time.sleep(POLL_INTERVAL)
+            cancel_transfer(card_url)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
