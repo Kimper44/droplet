@@ -213,10 +213,20 @@ def test_parse_args_missing_to():
         client.parse_args(["test.txt"])
 
 
-def test_main_ok(sample_file, capsys):
-    code = client.main([str(sample_file), "--to", "198.51.100.50:8000"])
+def test_main_ok(sample_file, monkeypatch, capsys):
+    calls = []
+
+    def fake_send(base_url, path):
+        calls.append((base_url, path))
+
+    monkeypatch.setattr(client, "send_with_progress", fake_send)
+
+    code = client.main(
+        [str(sample_file), str(sample_file), "--to", "198.51.100.50:8000"]
+    )
     assert code == 0
-    assert "file.txt" in capsys.readouterr().out
+    assert calls == [("http://198.51.100.50:8000", sample_file)] * 2
+    assert "Отправлено файлов: 2 из 2" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

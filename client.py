@@ -13,6 +13,7 @@ from typing import BinaryIO
 from urllib.parse import urljoin
 
 import requests
+from tqdm import tqdm
 
 from errors import (
     ChecksumMismatchError,
@@ -498,7 +499,7 @@ def start_stage(
 def send_file(
     base_url: str,
     path: Path,
-    on_progress: Callable[[int], None] | None = None,
+    on_progress: Callable[[int], object] | None = None,
     cancel_event: threading.Event | None = None,
     on_stage: Callable[[str], None] | None = None,
 ) -> None:
@@ -565,28 +566,82 @@ def send_file(
         raise
 
 
+def send_with_progress(base_url: str, path: Path) -> None:
+    """Отправляет один файл и показывает в консоли полосу прогресса.
+
+    Полоса подписана именем файла, справа от неё виден текущий этап,
+    а заполняется она по мере загрузки файла. С сервером работает
+    ``send_file``.
+
+    Args:
+        base_url: Адрес сервера вида ``http://IPv4:порт``.
+        path: Путь к отправляемому файлу.
+
+    Raises:
+        DropletError: Если файл не удалось отправить. Все подклассы
+            перечислены в описании ``send_file``.
+        KeyboardInterrupt: Если пользователь нажал Ctrl+C. Созданную
+            заявку ``send_file`` к этому моменту уже отменил.
+    """
+    # Если файла нет, send_file сам бросит FileReadError с понятным текстом.
+    total = path.stat().st_size if path.is_file() else 0
+    with tqdm(
+        total=total,
+        desc=path.name,
+        unit="B",
+        unit_scale=True,
+        unit_divisor=1024,
+    ) as bar:
+        send_file(
+            base_url,
+            path,
+            on_progress=bar.update,
+            on_stage=bar.set_postfix_str,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Точка входа клиента: проверяет аргументы и готовит файлы к отправке.
+    """Точка входа клиента: отправляет файлы получателю по очереди.
+
+    Ошибка одного файла не останавливает отправку остальных,
+    а Ctrl+C останавливает всё. В конце печатает, сколько файлов
+    отправлено.
 
     Args:
         argv: Список аргументов без имени программы. Если ``None``,
             берутся аргументы, с которыми запущена программа.
 
     Returns:
-        Код завершения: 0 при успехе, 1 при ошибке.
+        Код завершения: 0, если отправлены все файлы, иначе 1.
+
+    Raises:
+        SystemExit: Если аргументы указаны неверно или запрошена
+            справка ``-h``. Выход делает argparse.
     """
     args = parse_args(argv)
+
     try:
         host, port = parse_address(args.to)
-        print(f"Вычисление SHA-256 для {len(args.files)} файла(-ов)...")
-        for path in args.files:
-            file_hash = file_sha256(path)
-            print(f"    {path.name}: SHA-256 {file_hash}")
-        print(f"Получатель:\n    Хост: {host}\n    Порт: {port}")
     except DropletError as err:
         print(f"Ошибка: {err}", file=sys.stderr)
         return 1
-    return 0
+
+    base_url = f"http://{host}:{port}"
+    sent_count = 0
+
+    for path in args.files:
+        try:
+            send_with_progress(base_url, path)
+        except DropletError as err:
+            print(f"Ошибка: {err}", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("Отправка прервана", file=sys.stderr)
+            break
+        else:
+            sent_count += 1
+
+    print(f"Отправлено файлов: {sent_count} из {len(args.files)}")
+    return 0 if sent_count == len(args.files) else 1
 
 
 if __name__ == "__main__":
