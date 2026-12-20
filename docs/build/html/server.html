@@ -36,97 +36,82 @@
             
   <section id="module-server">
 <span id="server-py"></span><h1>Сервер: приём файлов (server.py)<a class="headerlink" href="#module-server" title="Ссылка на этот заголовок">¶</a></h1>
-<p>Поиск по UDP и приём файлов по HTTP с проверкой SHA-256.</p>
-<dl class="py class">
-<dt class="sig sig-object py" id="server.RequestHandler">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">RequestHandler</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">request</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">client_address</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">server</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#RequestHandler"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.RequestHandler" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">WSGIRequestHandler</span></code></p>
-<p>Ограничивает время ожидания данных от отправителя.</p>
-<dl class="py attribute">
-<dt class="sig sig-object py" id="server.RequestHandler.timeout">
-<span class="sig-name descname"><span class="pre">timeout</span></span><a class="headerlink" href="#server.RequestHandler.timeout" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Сколько секунд можно ждать очередную порцию данных.</p>
-</dd></dl>
-
-</dd></dl>
-
+<p>Приём файлов по HTTP и поиск получателя по UDP.</p>
 <dl class="py function">
 <dt class="sig sig-object py" id="server.reject_constant">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">reject_constant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#reject_constant"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.reject_constant" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Отклоняет специальные числа, которые Python допускает при чтении JSON.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">reject_constant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#reject_constant"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.reject_constant" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отклоняет числа, которые не входят в стандарт JSON.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>value</strong> – NaN, Infinity или -Infinity из сообщения.</p>
+<dd class="field-odd"><p><strong>value</strong> – Строка NaN, Infinity или -Infinity.</p>
 </dd>
 <dt class="field-even">Исключение<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>ValueError</strong> – Эти значения запрещены в JSON.</p>
+<dd class="field-even"><p><strong>ValueError</strong> – Если встретилось такое число.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.read_json">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_json</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">object</span></span></span><a class="reference internal" href="_modules/server.html#read_json"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_json" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Разбирает JSON из заявки или запроса поиска.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_json</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#read_json"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_json" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Читает сообщение клиента.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>data</strong> – Байты сообщения в UTF-8.</p>
+<dd class="field-odd"><p><strong>data</strong> – Байты HTTP-заявки или UDP-запроса.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Значение, которое передал отправитель.</p>
+<dd class="field-even"><p>Разобранные данные JSON.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если текст или JSON не удалось прочитать.</p>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если сообщение не удалось разобрать.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.read_filename">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_filename</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">object</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/server.html#read_filename"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_filename" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет, можно ли сохранить файл под указанным именем.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_filename</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#read_filename"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_filename" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет имя файла, включая ограничения Windows на любом компьютере.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>value</strong> – Поле <code class="docutils literal notranslate"><span class="pre">filename</span></code> из заявки.</p>
+<dd class="field-odd"><p><strong>value</strong> – Имя, которое прислал клиент.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Имя файла в исходном написании.</p>
+<dd class="field-even"><p>Проверенное имя без пути.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если имя пустое, содержит путь или запрещённые
-    символы, занято в Windows или длиннее 255 байт в UTF-8.</p>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если имя нельзя использовать.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.read_size">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_size</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">object</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">int</span></span></span><a class="reference internal" href="_modules/server.html#read_size"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_size" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет размер файла из заявки.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_size</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#read_size"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_size" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет размер из заявки.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>value</strong> – Поле <code class="docutils literal notranslate"><span class="pre">size</span></code> из заявки.</p>
+<dd class="field-odd"><p><strong>value</strong> – Размер, указанный клиентом.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Размер в байтах. У пустого файла он равен нулю.</p>
+<dd class="field-even"><p>Целое число байтов.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если размер отрицательный или вместо целого числа
-    передали значение другого типа, в том числе <code class="docutils literal notranslate"><span class="pre">True</span></code> или <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если размер неверный.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.read_sha256">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_sha256</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">object</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="_modules/server.html#read_sha256"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_sha256" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет формат SHA-256 и переводит буквы в нижний регистр.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_sha256</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#read_sha256"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_sha256" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет запись контрольной суммы.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>value</strong> – Поле <code class="docutils literal notranslate"><span class="pre">sha256</span></code> из заявки.</p>
+<dd class="field-odd"><p><strong>value</strong> – Сумма из заявки.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Строка из 64 шестнадцатеричных цифр в нижнем регистре.</p>
+<dd class="field-even"><p>64 шестнадцатеричных символа в нижнем регистре.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
 <dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если длина или символы суммы неверны.</p>
@@ -138,11 +123,11 @@
 <dt class="sig sig-object py" id="server.Transfer">
 <span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">Transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">filename</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sha256</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">status</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'pending'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Transfer"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Transfer" title="Ссылка на это определение">¶</a></dt>
 <dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
-<p>Заявка на передачу одного файла.</p>
+<p>Заявка на один файл.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Transfer.id">
 <span class="sig-name descname"><span class="pre">id</span></span><a class="headerlink" href="#server.Transfer.id" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Уникальный номер заявки.</p>
+<dd><p>Номер заявки.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>str</p>
@@ -153,7 +138,7 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Transfer.filename">
 <span class="sig-name descname"><span class="pre">filename</span></span><a class="headerlink" href="#server.Transfer.filename" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Имя файла без пути.</p>
+<dd><p>Имя файла.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>str</p>
@@ -164,7 +149,7 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Transfer.size">
 <span class="sig-name descname"><span class="pre">size</span></span><a class="headerlink" href="#server.Transfer.size" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Ожидаемое число байтов.</p>
+<dd><p>Размер в байтах.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>int</p>
@@ -175,7 +160,7 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Transfer.sha256">
 <span class="sig-name descname"><span class="pre">sha256</span></span><a class="headerlink" href="#server.Transfer.sha256" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Ожидаемая сумма SHA-256.</p>
+<dd><p>Сумма, которую прислал клиент.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>str</p>
@@ -186,7 +171,7 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Transfer.status">
 <span class="sig-name descname"><span class="pre">status</span></span><a class="headerlink" href="#server.Transfer.status" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Текущее состояние заявки, например <code class="docutils literal notranslate"><span class="pre">pending</span></code>.</p>
+<dd><p>Состояние заявки.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>str</p>
@@ -198,19 +183,82 @@
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.check_upload">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">check_upload</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></span><a class="reference internal" href="_modules/server.html#check_upload"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.check_upload" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет, можно ли начать загрузку по этой заявке.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">check_upload</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">card</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#check_upload"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.check_upload" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет разрешение на загрузку.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>card</strong> – Найденная заявка или <code class="docutils literal notranslate"><span class="pre">None</span></code>, если её нет.</p>
+<dd class="field-odd"><p><strong>card</strong> – Заявка или None, если номер неизвестен.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Заявка, которую одобрил получатель.</p>
+<dd class="field-even"><p>Подтверждённая заявка.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если заявки нет.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.TransferConflict" title="errors.TransferConflict"><strong>TransferConflict</strong></a> – Если загрузка сейчас недоступна.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Заявка не найдена.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferConflict" title="errors.TransferConflict"><strong>TransferConflict</strong></a> – Загрузку нельзя начать.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="server.read_chunk">
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_chunk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">stream</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">size</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#read_chunk"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_chunk" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Читает часть данных от клиента.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>stream</strong> – Входной поток.</p></li>
+<li><p><strong>size</strong> – Максимальное число байтов.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Результат<span class="colon">:</span></dt>
+<dd class="field-even"><p>Блок данных или пустые байты в конце потока.</p>
+</dd>
+<dt class="field-odd">Исключение<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – При обрыве связи или ошибке чтения.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="server.save_checked">
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">save_checked</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">stream</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">card</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#save_checked"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.save_checked" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Пишет файл по частям и проверяет его во время записи.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>stream</strong> – Поток байтов от клиента.</p></li>
+<li><p><strong>path</strong> – Путь к временному файлу.</p></li>
+<li><p><strong>card</strong> – Заявка с ожидаемым размером и суммой.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – При обрыве связи или неверном размере.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если сумма отличается от заявленной.</p></li>
+<li><p><strong>OSError</strong> – При ошибке записи на диск.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="server.save_file">
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">save_file</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">folder</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">card</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stream</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#save_file"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.save_file" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Переносит файл из временной папки после проверки.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Параметры<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>folder</strong> – Папка получателя.</p></li>
+<li><p><strong>card</strong> – Подтверждённая заявка.</p></li>
+<li><p><strong>stream</strong> – Байты файла от отправителя.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Исключение<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="errors.html#errors.DropletError" title="errors.DropletError"><strong>DropletError</strong></a> – Файл не прошёл проверку.</p></li>
+<li><p><strong>OSError</strong> – Ошибка записи.</p></li>
 </ul>
 </dd>
 </dl>
@@ -218,43 +266,43 @@
 
 <dl class="py class">
 <dt class="sig sig-object py" id="server.Receiver">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">Receiver</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">folder</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">PosixPath('received')</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver" title="Ссылка на это определение">¶</a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">Receiver</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">folder</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'received'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver" title="Ссылка на это определение">¶</a></dt>
 <dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
-<p>Хранит заявки одного получателя и сохраняет проверенные файлы.</p>
+<p>Хранит заявки и принимает файлы.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Receiver.folder">
 <span class="sig-name descname"><span class="pre">folder</span></span><a class="headerlink" href="#server.Receiver.folder" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Каталог, выбранный получателем.</p>
+<dd><p>Папка получателя.</p>
 </dd></dl>
 
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Receiver._transfers">
 <span class="sig-name descname"><span class="pre">_transfers</span></span><a class="headerlink" href="#server.Receiver._transfers" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Словарь карточек по номеру заявки.</p>
+<dd><p>Заявки по номерам.</p>
 </dd></dl>
 
 <dl class="py attribute">
 <dt class="sig sig-object py" id="server.Receiver._lock">
 <span class="sig-name descname"><span class="pre">_lock</span></span><a class="headerlink" href="#server.Receiver._lock" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Блокировка для одновременных обращений к словарю.</p>
+<dd><p>Блокировка для доступа к заявкам из разных потоков.</p>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.offer">
-<span class="sig-name descname"><span class="pre">offer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">object</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></span><a class="reference internal" href="_modules/server.html#Receiver.offer"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.offer" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет данные и свободное место перед созданием заявки.</p>
+<span class="sig-name descname"><span class="pre">offer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.offer"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.offer" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Проверяет заявку и свободное место.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>data</strong> – JSON-объект с именем, размером и SHA-256 файла.</p>
+<dd class="field-odd"><p><strong>data</strong> – Описание файла от клиента.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Новая карточка со статусом <code class="docutils literal notranslate"><span class="pre">pending</span></code>.</p>
+<dd class="field-even"><p>Новая заявка в ожидании ответа.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если данные заявки неверны.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – На диске мало места для файла.</p></li>
-<li><p><strong>OSError</strong> – Если папка недоступна.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – В заявке неверные данные.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.InsufficientStorageError" title="errors.InsufficientStorageError"><strong>InsufficientStorageError</strong></a> – Места для файла не хватит.</p></li>
+<li><p><strong>OSError</strong> – Папка недоступна.</p></li>
 </ul>
 </dd>
 </dl>
@@ -262,65 +310,64 @@
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.get">
-<span class="sig-name descname"><span class="pre">get</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#Receiver.get"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.get" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Ищет заявку по номеру.</p>
+<span class="sig-name descname"><span class="pre">get</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.get"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.get" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Ищет заявку.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>transfer_id</strong> – Идентификатор, выданный при регистрации.</p>
+<dd class="field-odd"><p><strong>transfer_id</strong> – Номер заявки.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Карточка или <code class="docutils literal notranslate"><span class="pre">None</span></code>, если номер неизвестен.</p>
+<dd class="field-even"><p>Заявка или None, если такой заявки нет.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.pending">
-<span class="sig-name descname"><span class="pre">pending</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="_modules/server.html#Receiver.pending"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.pending" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Возвращает заявки, по которым получатель ещё не ответил.</p>
+<span class="sig-name descname"><span class="pre">pending</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.pending"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.pending" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Выбирает заявки для показа получателю.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Результат<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Список карточек со статусом <code class="docutils literal notranslate"><span class="pre">pending</span></code>.</p>
+<dd class="field-odd"><p>Список заявок, которые ждут решения.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.decide">
-<span class="sig-name descname"><span class="pre">decide</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">accept</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></span><a class="reference internal" href="_modules/server.html#Receiver.decide"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.decide" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Принимает или отклоняет заявку по решению получателя.</p>
+<span class="sig-name descname"><span class="pre">decide</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">accept</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.decide"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.decide" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Записывает решение получателя.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>transfer_id</strong> – Номер рассматриваемой заявки.</p></li>
-<li><p><strong>accept</strong> – <code class="docutils literal notranslate"><span class="pre">True</span></code> для согласия, <code class="docutils literal notranslate"><span class="pre">False</span></code> для отказа.</p></li>
+<li><p><strong>transfer_id</strong> – Номер заявки.</p></li>
+<li><p><strong>accept</strong> – True для согласия, False для отказа.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Карточка со статусом <code class="docutils literal notranslate"><span class="pre">accepted</span></code> или <code class="docutils literal notranslate"><span class="pre">declined</span></code>.</p>
+<dd class="field-even"><p>Заявка после решения.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если заявки нет, отправитель её отменил,
-    получатель уже ответил или в <code class="docutils literal notranslate"><span class="pre">accept</span></code> передали не <code class="docutils literal notranslate"><span class="pre">bool</span></code>.</p>
+<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Решение неверно или заявка уже недоступна.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.cancel">
-<span class="sig-name descname"><span class="pre">cancel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></span><a class="reference internal" href="_modules/server.html#Receiver.cancel"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.cancel" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Отменяет заявку, пока загрузка файла ещё не началась.</p>
+<span class="sig-name descname"><span class="pre">cancel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.cancel"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.cancel" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Отменяет передачу до начала записи.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>transfer_id</strong> – Номер заявки.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Карточка со статусом <code class="docutils literal notranslate"><span class="pre">cancelled</span></code>.</p>
+<dd class="field-even"><p>Отменённая заявка.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Заявка не найдена.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.TransferConflict" title="errors.TransferConflict"><strong>TransferConflict</strong></a> – Файл уже принимается или заявка закрыта.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Неизвестный номер.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.TransferConflict" title="errors.TransferConflict"><strong>TransferConflict</strong></a> – Отменять уже поздно.</p></li>
 </ul>
 </dd>
 </dl>
@@ -328,104 +375,55 @@
 
 <dl class="py method">
 <dt class="sig sig-object py" id="server.Receiver.receive">
-<span class="sig-name descname"><span class="pre">receive</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stream</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">BinaryIO</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></span><a class="reference internal" href="_modules/server.html#Receiver.receive"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.receive" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Сохраняет файл в папке с номером заявки.</p>
-<p>Если загрузка прервётся или проверка не пройдёт, сервер удалит
-временный файл. Отправитель сможет повторить загрузку по той же заявке.</p>
+<span class="sig-name descname"><span class="pre">receive</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">transfer_id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stream</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#Receiver.receive"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.Receiver.receive" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Сохраняет проверенный файл. При ошибке разрешает повторную попытку.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>transfer_id</strong> – Номер заявки из адреса запроса.</p></li>
-<li><p><strong>stream</strong> – Поток байтов из тела HTTP-запроса.</p></li>
+<li><p><strong>transfer_id</strong> – Номер заявки.</p></li>
+<li><p><strong>stream</strong> – Поток с содержимым файла.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Карточка со статусом <code class="docutils literal notranslate"><span class="pre">completed</span></code>.</p>
+<dd class="field-even"><p>Завершённая заявка.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><a class="reference internal" href="errors.html#errors.TransferNotFoundError" title="errors.TransferNotFoundError"><strong>TransferNotFoundError</strong></a> – Если заявка неизвестна.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.TransferConflict" title="errors.TransferConflict"><strong>TransferConflict</strong></a> – Если загрузка сейчас недоступна.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Не удалось прочитать файл или размер не совпал.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если сумма не совпала.</p></li>
-<li><p><strong>OSError</strong> – Если не удалось сохранить файл.</p></li>
+<li><p><a class="reference internal" href="errors.html#errors.DropletError" title="errors.DropletError"><strong>DropletError</strong></a> – Заявка недоступна или данные не прошли проверку.</p></li>
+<li><p><strong>OSError</strong> – Не удалось записать файл.</p></li>
 </ul>
 </dd>
 </dl>
 </dd></dl>
 
-</dd></dl>
-
-<dl class="py function">
-<dt class="sig sig-object py" id="server.read_chunk">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">read_chunk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">stream</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">BinaryIO</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bytes</span></span></span><a class="reference internal" href="_modules/server.html#read_chunk"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.read_chunk" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Читает часть заявки или файла из HTTP-запроса.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>stream</strong> – Поток данных от отправителя.</p></li>
-<li><p><strong>size</strong> – Сколько байтов можно прочитать за один раз.</p></li>
-</ul>
-</dd>
-<dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Прочитанные байты или <code class="docutils literal notranslate"><span class="pre">b''</span></code> в конце потока.</p>
-</dd>
-<dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Если соединение оборвалось или данные не прочитаны.</p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py function">
-<dt class="sig sig-object py" id="server.save_checked">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">save_checked</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">stream</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">BinaryIO</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">card</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#server.Transfer" title="server.Transfer"><span class="pre">Transfer</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#save_checked"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.save_checked" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Пишет файл по частям и сверяет его размер и SHA-256 с заявкой.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>stream</strong> – Поток, из которого читаются байты файла.</p></li>
-<li><p><strong>path</strong> – Путь к временному файлу.</p></li>
-<li><p><strong>card</strong> – Ожидаемые размер и контрольная сумма.</p></li>
-</ul>
-</dd>
-<dt class="field-even">Исключение<span class="colon">:</span></dt>
-<dd class="field-even"><ul class="simple">
-<li><p><a class="reference internal" href="errors.html#errors.ProtocolError" title="errors.ProtocolError"><strong>ProtocolError</strong></a> – Не удалось прочитать файл или размер не совпал.</p></li>
-<li><p><a class="reference internal" href="errors.html#errors.ChecksumMismatchError" title="errors.ChecksumMismatchError"><strong>ChecksumMismatchError</strong></a> – Если сумма не совпала.</p></li>
-<li><p><strong>OSError</strong> – Если запись не удалась.</p></li>
-</ul>
-</dd>
-</dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.create_app">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">create_app</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">receiver</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#server.Receiver" title="server.Receiver"><span class="pre">Receiver</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">inbox</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Flask</span></span></span><a class="reference internal" href="_modules/server.html#create_app"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.create_app" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Создаёт приложение Flask для приёма заявок и файлов.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">create_app</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">receiver</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inbox</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#create_app"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.create_app" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Создаёт HTTP-сервер для заявок и файлов.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>receiver</strong> – Объект, который хранит заявки и принимает файлы.</p></li>
-<li><p><strong>inbox</strong> – Очередь новых и завершённых заявок для консоли или GUI.</p></li>
+<li><p><strong>receiver</strong> – Получатель файлов.</p></li>
+<li><p><strong>inbox</strong> – Очередь уведомлений для консоли или окна программы.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Приложение Flask, готовое к запуску или проверке.</p>
+<dd class="field-even"><p>Приложение Flask.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.confirm_offers">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">confirm_offers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">receiver</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#server.Receiver" title="server.Receiver"><span class="pre">Receiver</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">inbox</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Queue</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#confirm_offers"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.confirm_offers" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Спрашивает согласие на приём и показывает путь к сохранённому файлу.</p>
-<p>Ответ «да» разрешает передачу. Любой другой ответ или закрытие
-ввода означает отказ. Если отправитель уже отменил заявку, пропускаем её.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">confirm_offers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">receiver</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inbox</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#confirm_offers"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.confirm_offers" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Спрашивает согласие получателя и выводит путь к принятому файлу.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>receiver</strong> – Получатель запущенного сервера.</p></li>
-<li><p><strong>inbox</strong> – Очередь новых и завершённых заявок. <code class="docutils literal notranslate"><span class="pre">None</span></code> завершает цикл.</p></li>
+<li><p><strong>receiver</strong> – Получатель файлов.</p></li>
+<li><p><strong>inbox</strong> – Очередь заявок. Значение None завершает работу.</p></li>
 </ul>
 </dd>
 </dl>
@@ -433,91 +431,97 @@
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.discovery_reply">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">discovery_reply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bytes</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#discovery_reply"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.discovery_reply" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Готовит ответ на запрос поиска устройств Droplet.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">discovery_reply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#discovery_reply"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.discovery_reply" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Готовит ответ на запрос поиска.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>data</strong> – Байты входящего UDP-пакета.</p></li>
-<li><p><strong>name</strong> – Имя компьютера для списка устройств.</p></li>
-<li><p><strong>port</strong> – Порт работающего HTTP-сервера.</p></li>
+<li><p><strong>data</strong> – Содержимое UDP-пакета.</p></li>
+<li><p><strong>name</strong> – Имя получателя.</p></li>
+<li><p><strong>port</strong> – Порт HTTP-сервера.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Ответ с именем и HTTP-портом в кодировке UTF-8. Если запрос
-не подходит по формату или превышает 1024 байта, возвращает <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+<dd class="field-even"><p>Байты ответа или None при неверном запросе.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.answer_discovery">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">answer_discovery</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sock</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">socket</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#answer_discovery"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.answer_discovery" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Отвечает на запросы поиска, пока UDP-сокет открыт.</p>
-<p>После сетевой ошибки делаем короткую паузу, чтобы при повторных
-сбоях не занимать процессор постоянными попытками чтения.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">answer_discovery</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sock</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#answer_discovery"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.answer_discovery" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Принимает запросы поиска и отвечает отправителю.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>sock</strong> – Сокет для поиска устройств.</p></li>
+<li><p><strong>sock</strong> – Открытый UDP-сокет.</p></li>
 <li><p><strong>name</strong> – Имя получателя.</p></li>
-<li><p><strong>port</strong> – Порт для заявок и файлов.</p></li>
+<li><p><strong>port</strong> – Порт для передачи файлов.</p></li>
 </ul>
 </dd>
 </dl>
 </dd></dl>
 
+<dl class="py class">
+<dt class="sig sig-object py" id="server.RequestHandler">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">RequestHandler</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">request</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">client_address</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">server</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#RequestHandler"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.RequestHandler" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Базовые классы: <code class="xref py py-class docutils literal notranslate"><span class="pre">WSGIRequestHandler</span></code></p>
+<p>Задаёт время ожидания данных от клиента.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="server.RequestHandler.timeout">
+<span class="sig-name descname"><span class="pre">timeout</span></span><a class="headerlink" href="#server.RequestHandler.timeout" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Время в секундах.</p>
+</dd></dl>
+
+</dd></dl>
+
 <dl class="py function">
 <dt class="sig sig-object py" id="server.run_server">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">run_server</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">app</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Flask</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">host</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">udp_port</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#run_server"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.run_server" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Принимает файлы по HTTP и отвечает на запросы поиска по UDP.</p>
-<p>Функция работает до остановки сервера. При запуске из окна программы
-нужно перехватить <code class="docutils literal notranslate"><span class="pre">OSError</span></code> в потоке сервера и передать ошибку в окно.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">run_server</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">host</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">port</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">udp_port</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#run_server"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.run_server" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Запускает приём по HTTP и поиск по UDP.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>app</strong> – Приложение, созданное через <code class="docutils literal notranslate"><span class="pre">create_app</span></code>.</p></li>
-<li><p><strong>host</strong> – Адрес для HTTP.</p></li>
-<li><p><strong>port</strong> – HTTP-порт. При нуле система выбирает свободный порт.</p></li>
-<li><p><strong>udp_port</strong> – Порт поиска устройств.</p></li>
-<li><p><strong>name</strong> – Имя устройства в списке получателей.</p></li>
+<li><p><strong>app</strong> – Приложение Flask.</p></li>
+<li><p><strong>host</strong> – Адрес для приёма файлов.</p></li>
+<li><p><strong>port</strong> – HTTP-порт. При нуле порт выберет система.</p></li>
+<li><p><strong>udp_port</strong> – Порт поиска.</p></li>
+<li><p><strong>name</strong> – Имя получателя в сети.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Исключение<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>OSError</strong> – Если не удалось запустить HTTP-сервер или открыть порт UDP.</p>
+<dd class="field-even"><p><strong>OSError</strong> – Если порт недоступен.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.parse_args">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">parse_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Namespace</span></span></span><a class="reference internal" href="_modules/server.html#parse_args"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.parse_args" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Проверяет имя устройства и порты.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">parse_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#parse_args"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.parse_args" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Читает настройки сервера.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>argv</strong> – Параметры запуска. По умолчанию берутся из консоли.</p>
+<dd class="field-odd"><p><strong>argv</strong> – Аргументы запуска. По умолчанию берутся из консоли.</p>
 </dd>
 <dt class="field-even">Результат<span class="colon">:</span></dt>
-<dd class="field-even"><p>Папка приёма, адрес, порты и имя устройства.</p>
+<dd class="field-even"><p>Папка, адрес, порты и имя устройства.</p>
 </dd>
 <dt class="field-odd">Исключение<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>SystemExit</strong> – При запросе справки или ошибке в параметрах.</p>
+<dd class="field-odd"><p><strong>SystemExit</strong> – При запросе справки или неверных параметрах.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="server.main">
-<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">main</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="_modules/server.html#main"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.main" title="Ссылка на это определение">¶</a></dt>
-<dd><p>Запускает сервер с подтверждением файлов в консоли.</p>
-<p>Папку приёма задаёт <code class="docutils literal notranslate"><span class="pre">--folder</span></code>, имя устройства — <code class="docutils literal notranslate"><span class="pre">--name</span></code>.
-Для HTTP указывают <code class="docutils literal notranslate"><span class="pre">--host</span></code> и <code class="docutils literal notranslate"><span class="pre">--port</span></code>, для поиска — <code class="docutils literal notranslate"><span class="pre">--udp-port</span></code>.</p>
+<span class="sig-prename descclassname"><span class="pre">server.</span></span><span class="sig-name descname"><span class="pre">main</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">argv</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/server.html#main"><span class="viewcode-link"><span class="pre">[исходный</span> <span class="pre">код]</span></span></a><a class="headerlink" href="#server.main" title="Ссылка на это определение">¶</a></dt>
+<dd><p>Запускает сервер из консоли.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Параметры<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>argv</strong> – Аргументы без имени программы. По умолчанию берутся из консоли.</p>
+<dd class="field-odd"><p><strong>argv</strong> – Аргументы запуска без имени программы.</p>
 </dd>
 <dt class="field-even">Исключение<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>SystemExit</strong> – При запросе справки, ошибке параметров или запуска.</p>
+<dd class="field-even"><p><strong>SystemExit</strong> – При ошибке запуска или запросе справки.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -554,7 +558,6 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="client.html">Клиент: отправка файлов (client.py)</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Сервер: приём файлов (server.py)</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="#server.RequestHandler"><code class="docutils literal notranslate"><span class="pre">RequestHandler</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.reject_constant"><code class="docutils literal notranslate"><span class="pre">reject_constant()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.read_json"><code class="docutils literal notranslate"><span class="pre">read_json()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.read_filename"><code class="docutils literal notranslate"><span class="pre">read_filename()</span></code></a></li>
@@ -562,13 +565,15 @@
 <li class="toctree-l2"><a class="reference internal" href="#server.read_sha256"><code class="docutils literal notranslate"><span class="pre">read_sha256()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.Transfer"><code class="docutils literal notranslate"><span class="pre">Transfer</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.check_upload"><code class="docutils literal notranslate"><span class="pre">check_upload()</span></code></a></li>
-<li class="toctree-l2"><a class="reference internal" href="#server.Receiver"><code class="docutils literal notranslate"><span class="pre">Receiver</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.read_chunk"><code class="docutils literal notranslate"><span class="pre">read_chunk()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.save_checked"><code class="docutils literal notranslate"><span class="pre">save_checked()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#server.save_file"><code class="docutils literal notranslate"><span class="pre">save_file()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#server.Receiver"><code class="docutils literal notranslate"><span class="pre">Receiver</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.create_app"><code class="docutils literal notranslate"><span class="pre">create_app()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.confirm_offers"><code class="docutils literal notranslate"><span class="pre">confirm_offers()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.discovery_reply"><code class="docutils literal notranslate"><span class="pre">discovery_reply()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.answer_discovery"><code class="docutils literal notranslate"><span class="pre">answer_discovery()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#server.RequestHandler"><code class="docutils literal notranslate"><span class="pre">RequestHandler</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.run_server"><code class="docutils literal notranslate"><span class="pre">run_server()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.parse_args"><code class="docutils literal notranslate"><span class="pre">parse_args()</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#server.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
